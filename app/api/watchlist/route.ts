@@ -1,0 +1,72 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  addWatchlistSymbol,
+  getWatchlistStates,
+  removeWatchlistSymbol,
+} from '@/lib/data-service';
+import type { MarketCode } from '@/lib/types';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  try {
+    const data = await getWatchlistStates();
+    return NextResponse.json(data);
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Failed to load watchlist' },
+      { status: 500 },
+    );
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = (await request.json()) as {
+      symbol?: string;
+      market?: string;
+      name?: string;
+      thaiName?: string;
+      sector?: string;
+    };
+
+    const symbol = (body.symbol ?? '').trim().toUpperCase();
+    if (!symbol) {
+      return NextResponse.json({ error: 'กรุณาระบุชื่อย่อหุ้น (Symbol)' }, { status: 400 });
+    }
+
+    const market: MarketCode = body.market === 'US' ? 'US' : 'SET';
+    const result = await addWatchlistSymbol({
+      symbol,
+      market,
+      name: body.name,
+      thaiName: body.thaiName,
+      sector: body.sector,
+    });
+    const updated = await getWatchlistStates();
+
+    return NextResponse.json({ ...result, items: updated.items }, { status: 201 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Failed to add symbol' },
+      { status: 400 },
+    );
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const symbol = request.nextUrl.searchParams.get('symbol') ?? '';
+    if (!symbol.trim()) {
+      return NextResponse.json({ error: 'Missing symbol parameter' }, { status: 400 });
+    }
+    const result = await removeWatchlistSymbol(symbol);
+    const updated = await getWatchlistStates();
+    return NextResponse.json({ ...result, items: updated.items });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Failed to remove symbol' },
+      { status: 500 },
+    );
+  }
+}

@@ -1,0 +1,40 @@
+# .antigravityrules — CDC Signal Desk
+
+## 1. Scope & Architecture Guardrails
+- **Web-Only Decision Support:** This is a standalone Web Application for tracking SET (Thai) and US stocks on the web only.
+- **STRICT PROHIBITIONS:**
+  - NEVER add auto-trading execution code, broker order APIs, or EA trade submission.
+  - NEVER add external notification integrations (LINE Notify, LINE Messaging API, Email, Web Push).
+  - NEVER modify files or modules outside the explicitly requested task.
+
+## 2. UI & Design System Enforcement (`DESIGN.md`)
+- Always follow `DESIGN.md` (**Cobalt Minimal UI — Light Mode**) as the single source of truth.
+- **Palette:** Canvas White `#FFFFFF`, Soft Cloud `#F1F4F7`, Deep Ink `#0A1317`, Cobalt Primary `#0064E0`, Success Green `#31A24C`, Hairline `#E2E8F0`.
+- **Geometry:** Cards MUST use `24px–32px` border radius; buttons, filter chips, and status pills MUST use `100px` full-capsule radius. Use `1px` flat hairline borders; NO heavy drop shadows or glassmorphism.
+- **Typography:** Headings in `Wix Madefor Display` (500), Thai/body in `Noto Sans Thai` (400/500), numbers/prices in `Red Hat Mono` (500) with mandatory `font-variant-numeric: tabular-nums`.
+- **CDC 6-Zone Badges:** Use Tint/On-Tint pairs inside tables (`#EAF7ED/#166534`, `#FEF9C3/#854D0E`, `#FFF7ED/#9A3412`, `#FEF2F2/#991B1B`, `#F0F9FF/#075985`, `#EFF6FF/#1E40AF`) and Solid colors on candlesticks/charts.
+
+## 3. Mathematical & Strategy Formula Locks (Zero Drift)
+- **CDC ActionZone V3 (Long-Only):**
+  - `FastMA = EMA(adj_close, 12)`, `SlowMA = EMA(adj_close, 26)`.
+  - Enforce State Alternation between `First Green` (`buycond`) and `First Red` (`sellcond`) so primary Buy signals do not repeat within the same bullish cycle.
+- **Wilder's Smoothing (Cross-Platform TradingView Parity):**
+  - `RSI(14)` and `ATR(14)` MUST use **Wilder's RMA (`alpha = 1/n`)**. NEVER substitute standard EMA (`2/(n+1)`).
+  - Always preheat indicator calculations with **250–400 historical daily bars**.
+- **Non-Repainting RSI Divergence:**
+  - Confirm pivots strictly on closed bars after `lbR` bars (default `lbL=5, lbR=5`). NEVER use look-ahead or unclosed bar pivots.
+  - Enforce the 4-tier filter: pivot distance `5–60` bars, price/RSI pivot alignment `<= 2` bars, no-crossing check between pivots, and configurable RSI zone filter (`<50` Bullish / `>50` Bearish).
+- **Role-Based State Machine:**
+  - NEVER combine `CDC_Buy AND RSI_Bullish_Divergence` on the same bar.
+  - Use `bull_div_memory` (setup in Red/Light Blue/Blue -> invalidate if price breaks `pivot_low_price` -> trigger on First Green or Blue).
+  - Use Hidden Bullish Divergence in Yellow/Orange -> Green for `RE_ENTRY`.
+  - Use Regular Bearish Divergence in Green for `BEAR_CAUTION` (tighten Trailing Stop, block scale-in), NOT immediate full exit.
+
+## 4. Market Microstructure & Corporate Actions
+- **Adjusted vs. Raw Price:** Calculate ALL indicators (EMA, RSI, ATR) on `adj_close`; display prices, Tick Size rounding, and Position Sizing on `raw_close`.
+- **SET Tick Size (Effective 16 Nov 2026):** Strictly use `5–<10: 0.02`, `10–<25: 0.05`, `25–<50: 0.10` (and standard SET tiers for other ranges). Always floor Stop Loss to the valid tick.
+- **Board Lot:** SET `< 500 THB` = `100` shares, `>= 500 THB` = `50` shares; US = `1` share.
+- **Corporate Action Guard:** Flag XD/Split within 14 days and suppress false Stop Loss alerts on Ex-Date.
+
+## 5. Verification Before Completion
+- Before declaring any task complete, verify: (1) TypeScript/Python syntax & types pass, (2) UI tokens match `DESIGN.md`, and (3) indicator/tick math matches Section 3–4 without drift.

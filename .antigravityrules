@@ -8,11 +8,12 @@
   - NEVER modify files or modules outside the explicitly requested task.
 
 ## 2. UI & Design System Enforcement (`DESIGN.md`)
-- Always follow `DESIGN.md` (**Cobalt Minimal UI — Light Mode**) as the single source of truth.
-- **Palette:** Canvas White `#FFFFFF`, Soft Cloud `#F1F4F7`, Deep Ink `#0A1317`, Cobalt Primary `#0064E0`, Success Green `#31A24C`, Hairline `#E2E8F0`.
-- **Geometry:** Cards MUST use `24px–32px` border radius; buttons, filter chips, and status pills MUST use `100px` full-capsule radius. Use `1px` flat hairline borders; NO heavy drop shadows or glassmorphism.
+- Always follow `DESIGN.md` (**Cobalt Minimal UI — Light & Dark Mode**) as the single source of truth.
+- **Theme Engine:** Support Light Mode (default) and Dark Mode via `class="dark"` on `<html>`, persisted in `localStorage` with a no-FOUC inline script in `app/layout.tsx`.
+- **No Hardcoded Light Hexes:** Use CSS variables (`--color-canvas`, `--color-surface`, `--color-surface-subtle`, `--color-ink`, `--color-muted`, `--color-hairline`, `--color-primary`) or paired Tailwind `dark:` utilities across all 5 pages, modals, tables, Recharts tooltips, and TradingView Lightweight Charts (`components/StockChart.tsx`).
+- **Geometry:** Cards MUST use `24px–32px` border radius; buttons, theme toggle, filter chips, and status pills MUST use `100px` full-capsule radius. Use `1px` flat hairline borders; NO heavy drop shadows, neon glows, or glassmorphism.
 - **Typography:** Headings in `Wix Madefor Display` (500), Thai/body in `Noto Sans Thai` (400/500), numbers/prices in `Red Hat Mono` (500) with mandatory `font-variant-numeric: tabular-nums`.
-- **CDC 6-Zone Badges:** Use Tint/On-Tint pairs inside tables (`#EAF7ED/#166534`, `#FEF9C3/#854D0E`, `#FFF7ED/#9A3412`, `#FEF2F2/#991B1B`, `#F0F9FF/#075985`, `#EFF6FF/#1E40AF`) and Solid colors on candlesticks/charts.
+- **CDC 6-Zone Badges:** Use Light/Dark Tint & On-Tint pairs defined in `DESIGN.md` inside tables, and theme-aware Solid colors on candlesticks and charts.
 
 ## 3. Mathematical & Strategy Formula Locks (Zero Drift)
 - **CDC ActionZone V3 (Long-Only):**

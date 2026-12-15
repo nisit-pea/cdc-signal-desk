@@ -14,8 +14,8 @@ export function ZoneBadge({
   compact?: boolean;
 }) {
   const meta = CDC_ZONES[zone];
-  const bg = variant === 'solid' ? meta.solid : meta.tint;
-  const fg = variant === 'solid' ? meta.onSolid : meta.onTint;
+  const bg = variant === 'solid' ? meta.cssSolid : meta.cssTint;
+  const fg = variant === 'solid' ? meta.cssOnSolid : meta.cssOnTint;
 
   return (
     <span
@@ -27,7 +27,7 @@ export function ZoneBadge({
       {variant === 'tint' && (
         <span
           className="h-2 w-2 rounded-full shrink-0"
-          style={{ backgroundColor: meta.solid }}
+          style={{ backgroundColor: meta.cssSolid }}
         />
       )}
       <span>{meta.nameEn}</span>
@@ -41,8 +41,8 @@ export function MarketTag({ market }: { market: WatchlistMarket }) {
     <span
       className="inline-flex items-center rounded-full px-2.5 py-0.5 type-label-md whitespace-nowrap"
       style={{
-        backgroundColor: isSet ? '#EBF3FE' : '#F1F4F7',
-        color: isSet ? '#004299' : '#0A1317',
+        backgroundColor: isSet ? 'var(--color-primary-tint)' : 'var(--color-surface-subtle)',
+        color: isSet ? 'var(--color-on-primary-tint)' : 'var(--color-ink)',
       }}
     >
       {market}
@@ -51,14 +51,46 @@ export function MarketTag({ market }: { market: WatchlistMarket }) {
 }
 
 const SIGNAL_STYLES: Record<string, { label: string; bg: string; fg: string }> = {
-  BUY_SIGNAL: { label: 'Buy Signal (Bull Div)', bg: '#EAF7ED', fg: '#166534' },
-  FIRST_GREEN_BUY: { label: 'First Green', bg: '#EAF7ED', fg: '#166534' },
-  RE_ENTRY: { label: 'Re-Entry (Hidden Bull)', bg: '#FEF9C3', fg: '#854D0E' },
-  WATCHING_BULL_DIV: { label: 'Watching Bull Div', bg: '#F0F9FF', fg: '#075985' },
-  DIP_WATCHING: { label: 'Hidden Bull Dip', bg: '#FEF9C3', fg: '#854D0E' },
-  BEAR_CAUTION: { label: 'Bear Div Caution', bg: '#FFF7ED', fg: '#9A3412' },
-  EXIT_SIGNAL: { label: 'Exit Signal (First Red)', bg: '#FEF2F2', fg: '#991B1B' },
-  NEUTRAL: { label: 'Trend Monitor', bg: '#F1F4F7', fg: '#566065' },
+  BUY_SIGNAL: {
+    label: 'Buy Signal (Bull Div)',
+    bg: 'var(--zone-green-tint)',
+    fg: 'var(--zone-green-on-tint)',
+  },
+  FIRST_GREEN_BUY: {
+    label: 'First Green',
+    bg: 'var(--zone-green-tint)',
+    fg: 'var(--zone-green-on-tint)',
+  },
+  RE_ENTRY: {
+    label: 'Re-Entry (Hidden Bull)',
+    bg: 'var(--zone-yellow-tint)',
+    fg: 'var(--zone-yellow-on-tint)',
+  },
+  WATCHING_BULL_DIV: {
+    label: 'Watching Bull Div',
+    bg: 'var(--zone-light-blue-tint)',
+    fg: 'var(--zone-light-blue-on-tint)',
+  },
+  DIP_WATCHING: {
+    label: 'Hidden Bull Dip',
+    bg: 'var(--zone-yellow-tint)',
+    fg: 'var(--zone-yellow-on-tint)',
+  },
+  BEAR_CAUTION: {
+    label: 'Bear Div Caution',
+    bg: 'var(--zone-orange-tint)',
+    fg: 'var(--zone-orange-on-tint)',
+  },
+  EXIT_SIGNAL: {
+    label: 'Exit Signal (First Red)',
+    bg: 'var(--zone-red-tint)',
+    fg: 'var(--zone-red-on-tint)',
+  },
+  NEUTRAL: {
+    label: 'Trend Monitor',
+    bg: 'var(--color-surface-subtle)',
+    fg: 'var(--color-muted)',
+  },
 };
 
 export function StateSignalPill({
@@ -70,18 +102,18 @@ export function StateSignalPill({
 }) {
   const style = SIGNAL_STYLES[signal] ?? {
     label: signal,
-    bg: '#F1F4F7',
-    fg: '#566065',
+    bg: 'var(--color-surface-subtle)',
+    fg: 'var(--color-muted)',
   };
 
   let bg = style.bg;
   let fg = style.fg;
   if (solid && (signal === 'BUY_SIGNAL' || signal === 'FIRST_GREEN_BUY')) {
-    bg = '#31A24C';
-    fg = '#0A1317';
+    bg = 'var(--zone-green-solid)';
+    fg = 'var(--zone-green-on-solid)';
   } else if (solid && signal === 'EXIT_SIGNAL') {
-    bg = '#DC2626';
-    fg = '#FFFFFF';
+    bg = 'var(--zone-red-solid)';
+    fg = 'var(--zone-red-on-solid)';
   }
 
   return (
@@ -105,8 +137,12 @@ export function CorporateActionBadge({
     <span
       className="inline-flex items-center rounded-full px-2.5 py-0.5 type-label-md whitespace-nowrap"
       style={{
-        backgroundColor: isExDateToday ? '#EBF3FE' : '#FFF7ED',
-        color: isExDateToday ? '#004299' : '#9A3412',
+        backgroundColor: isExDateToday
+          ? 'var(--color-primary-tint)'
+          : 'var(--zone-orange-tint)',
+        color: isExDateToday
+          ? 'var(--color-on-primary-tint)'
+          : 'var(--zone-orange-on-tint)',
       }}
     >
       {text}
@@ -131,10 +167,12 @@ export function ToggleSwitch({
       aria-label={ariaLabel}
       onClick={() => onChange(!checked)}
       className="relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full p-1 ui-transition"
-      style={{ backgroundColor: checked ? '#0064E0' : '#CBD5E1' }}
+      style={{
+        backgroundColor: checked ? 'var(--color-primary)' : 'var(--color-outline)',
+      }}
     >
       <span
-        className="inline-block h-5 w-5 rounded-full bg-[#FFFFFF] ui-transition"
+        className="inline-block h-5 w-5 rounded-full bg-[var(--color-on-primary)] ui-transition"
         style={{ transform: checked ? 'translateX(20px)' : 'translateX(0px)' }}
       />
     </button>

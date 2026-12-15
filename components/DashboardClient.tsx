@@ -17,6 +17,7 @@ import {
   StateSignalPill,
   ZoneBadge,
 } from '@/components/Badges';
+import { useTheme } from '@/components/ThemeProvider';
 import {
   formatIndexPoints,
   formatNumber,
@@ -24,10 +25,12 @@ import {
   formatSignedPct,
 } from '@/lib/format';
 import type { DashboardPayload, MarketCode } from '@/lib/types';
-import { CDC_ZONE_ORDER, CDC_ZONES } from '@/lib/zones';
+import { CDC_ZONE_ORDER, CDC_ZONES, getZoneSolidColor } from '@/lib/zones';
 
 export function DashboardClient({ initialData }: { initialData: DashboardPayload }) {
   const [marketFilter, setMarketFilter] = useState<'ALL' | MarketCode>('ALL');
+  const { theme, mounted } = useTheme();
+  const activeTheme = mounted ? theme : 'light';
 
   const filteredFeed = useMemo(() => {
     const list =
@@ -51,12 +54,14 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
       name: CDC_ZONES[z].nameEn,
       nameTh: CDC_ZONES[z].nameTh,
       value: counts.get(z) ?? 0,
-      color: CDC_ZONES[z].solid,
+      color: getZoneSolidColor(z, activeTheme),
+      cssColor: CDC_ZONES[z].cssSolid,
     }));
-  }, [initialData.actionableFeed, marketFilter]);
+  }, [initialData.actionableFeed, marketFilter, activeTheme]);
 
   const scopedTotal = donutData.reduce((acc, d) => acc + d.value, 0);
   const { setIndex, sp500 } = initialData.indices;
+  const donutStroke = activeTheme === 'dark' ? '#111C22' : '#FFFFFF';
 
   return (
     <div className="space-y-8">
@@ -64,11 +69,11 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
       <section className="hero-gradient rounded-[32px] p-6 md:p-8 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFFFFF]/15 px-3 py-1 type-label-md text-[#FFFFFF]">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 type-label-md text-white">
               <Sparkles className="h-3.5 w-3.5" strokeWidth={1.5} />
               Market Regime · CDC ActionZone V3
             </span>
-            <span className="inline-flex items-center rounded-full bg-[#FFFFFF]/10 px-3 py-1 type-mono-sm text-[#FFFFFF]/85">
+            <span className="inline-flex items-center rounded-full bg-white/10 px-3 py-1 type-mono-sm text-white/85">
               {initialData.source === 'postgres' ? 'PostgreSQL Live' : 'Fallback Preview'} ·{' '}
               {initialData.lastUpdated}
             </span>
@@ -76,7 +81,7 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
 
           <Link
             href="/watchlist"
-            className="inline-flex h-10 items-center gap-2 rounded-full bg-[#FFFFFF] px-5 type-label-lg text-[#0A1317] hover:bg-[#EBF3FE] ui-transition"
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-white text-slate-950 hover:bg-white/90 dark:bg-white/15 dark:text-white dark:border dark:border-white/25 dark:hover:bg-white/25 px-5 type-label-lg ui-transition"
           >
             <span>เปิดสแกนหุ้นทั้งหมด</span>
             <ArrowRight className="h-4 w-4" strokeWidth={1.5} />
@@ -90,30 +95,30 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
             return (
               <div
                 key={idx.symbol}
-                className="rounded-[24px] border border-[#FFFFFF]/20 bg-[#FFFFFF]/10 p-5 flex flex-col justify-between gap-4"
+                className="rounded-[24px] border border-white/20 bg-white/10 p-5 flex flex-col justify-between gap-4"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="type-label-md text-[#FFFFFF]/75">{idx.marketLabel}</p>
-                    <h2 className="type-headline-lg text-[#FFFFFF] mt-0.5">{idx.label}</h2>
+                    <p className="type-label-md text-white/75">{idx.marketLabel}</p>
+                    <h2 className="type-headline-lg text-white mt-0.5">{idx.label}</h2>
                   </div>
                   <ZoneBadge zone={idx.cdcZone} variant="solid" />
                 </div>
 
                 <div className="flex flex-wrap items-end justify-between gap-4">
                   <div>
-                    <p className="type-display-lg text-[#FFFFFF] tabular-nums">
+                    <p className="type-display-lg text-white tabular-nums">
                       {formatIndexPoints(idx.lastRawClose)}
                     </p>
-                    <p className="type-mono-md text-[#FFFFFF]/90 mt-0.5">
+                    <p className="type-mono-md text-white/90 mt-0.5">
                       {formatSignedPct(idx.pctChange)}{' '}
-                      <span className="text-[#FFFFFF]/65 text-xs">
+                      <span className="text-white/65 text-xs">
                         ({isPos ? 'Bullish Momentum' : 'Pullback'})
                       </span>
                     </p>
                   </div>
 
-                  <div className="text-right space-y-0.5 type-mono-sm text-[#FFFFFF]/80">
+                  <div className="text-right space-y-0.5 type-mono-sm text-white/80">
                     <div>
                       EMA 12 / 26: {formatNumber(idx.ema12, 1)} / {formatNumber(idx.ema26, 1)}
                     </div>
@@ -128,76 +133,76 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
         </div>
       </section>
 
-      {/* 4 Summary KPI Cards (#F1F4F7, 24px radius, 1px hairline) */}
+      {/* 4 Summary KPI Cards (var(--color-surface-subtle), 24px radius, 1px hairline) */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Link
           href="/watchlist?signal=BUY_SIGNAL"
-          className="card-kpi block hover:border-[#0064E0] ui-transition"
+          className="card-kpi block hover:border-[var(--color-primary)] ui-transition"
         >
           <div className="flex items-center justify-between">
-            <span className="type-label-md text-[#566065]">Buy Signal</span>
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#EAF7ED] text-[#166534]">
+            <span className="type-label-md text-[var(--color-muted)]">Buy Signal</span>
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--zone-green-tint)] text-[var(--zone-green-on-tint)]">
               <TrendingUp className="h-4 w-4" strokeWidth={1.5} />
             </span>
           </div>
-          <p className="type-display-lg text-[#0A1317] tabular-nums mt-3">
+          <p className="type-display-lg text-[var(--color-ink)] tabular-nums mt-3">
             {initialData.kpis.buySignalCount}
           </p>
-          <p className="type-body-sm text-[#566065] mt-1">
+          <p className="type-body-sm text-[var(--color-muted)] mt-1">
             First Green / Bull Div Trigger / Re-Entry
           </p>
         </Link>
 
         <Link
           href="/watchlist?signal=WATCHING_BULL_DIV"
-          className="card-kpi block hover:border-[#0064E0] ui-transition"
+          className="card-kpi block hover:border-[var(--color-primary)] ui-transition"
         >
           <div className="flex items-center justify-between">
-            <span className="type-label-md text-[#566065]">Watching Bull Div</span>
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#F0F9FF] text-[#075985]">
+            <span className="type-label-md text-[var(--color-muted)]">Watching Bull Div</span>
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--zone-light-blue-tint)] text-[var(--zone-light-blue-on-tint)]">
               <Eye className="h-4 w-4" strokeWidth={1.5} />
             </span>
           </div>
-          <p className="type-display-lg text-[#0A1317] tabular-nums mt-3">
+          <p className="type-display-lg text-[var(--color-ink)] tabular-nums mt-3">
             {initialData.kpis.watchingBullDivCount}
           </p>
-          <p className="type-body-sm text-[#566065] mt-1">
+          <p className="type-body-sm text-[var(--color-muted)] mt-1">
             Bull Div Memory ตั้งลำรอ Trigger
           </p>
         </Link>
 
         <Link
           href="/watchlist?signal=BEAR_CAUTION"
-          className="card-kpi block hover:border-[#0064E0] ui-transition"
+          className="card-kpi block hover:border-[var(--color-primary)] ui-transition"
         >
           <div className="flex items-center justify-between">
-            <span className="type-label-md text-[#566065]">Bear Caution</span>
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#FFF7ED] text-[#9A3412]">
+            <span className="type-label-md text-[var(--color-muted)]">Bear Caution</span>
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--zone-orange-tint)] text-[var(--zone-orange-on-tint)]">
               <AlertTriangle className="h-4 w-4" strokeWidth={1.5} />
             </span>
           </div>
-          <p className="type-display-lg text-[#0A1317] tabular-nums mt-3">
+          <p className="type-display-lg text-[var(--color-ink)] tabular-nums mt-3">
             {initialData.kpis.bearCautionCount}
           </p>
-          <p className="type-body-sm text-[#566065] mt-1">
+          <p className="type-body-sm text-[var(--color-muted)] mt-1">
             กระชับ Trailing Stop · งดเพิ่มไม้
           </p>
         </Link>
 
         <Link
           href="/watchlist?signal=EXIT_SIGNAL"
-          className="card-kpi block hover:border-[#0064E0] ui-transition"
+          className="card-kpi block hover:border-[var(--color-primary)] ui-transition"
         >
           <div className="flex items-center justify-between">
-            <span className="type-label-md text-[#566065]">Exit Signal</span>
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#FEF2F2] text-[#991B1B]">
+            <span className="type-label-md text-[var(--color-muted)]">Exit Signal</span>
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--zone-red-tint)] text-[var(--zone-red-on-tint)]">
               <LogOut className="h-4 w-4" strokeWidth={1.5} />
             </span>
           </div>
-          <p className="type-display-lg text-[#0A1317] tabular-nums mt-3">
+          <p className="type-display-lg text-[var(--color-ink)] tabular-nums mt-3">
             {initialData.kpis.exitSignalCount}
           </p>
-          <p className="type-body-sm text-[#566065] mt-1">
+          <p className="type-body-sm text-[var(--color-muted)] mt-1">
             First Red / โซนแดงลดความเสี่ยง
           </p>
         </Link>
@@ -207,18 +212,18 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left 8 cols: Actionable Signal Feed */}
         <div className="card-primary lg:col-span-8 flex flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-[#E2E8F0]">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-[var(--color-hairline)]">
             <div>
-              <h2 className="type-headline-md text-[#0A1317]">
+              <h2 className="type-headline-md text-[var(--color-ink)]">
                 Actionable Signal Feed
               </h2>
-              <p className="type-body-sm text-[#566065] mt-0.5">
+              <p className="type-body-sm text-[var(--color-muted)] mt-0.5">
                 จัดลำดับตาม State Machine: Buy Signal, Watching Bull Div, Bear Caution, Exit
               </p>
             </div>
 
             {/* Capsule Filter: ทั้งหมด / SET / US */}
-            <div className="inline-flex items-center rounded-full bg-[#F1F4F7] p-1">
+            <div className="inline-flex items-center rounded-full bg-[var(--color-surface-subtle)] p-1">
               {(['ALL', 'SET', 'US'] as const).map((mkt) => (
                 <button
                   key={mkt}
@@ -226,8 +231,8 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
                   onClick={() => setMarketFilter(mkt)}
                   className={`rounded-full px-4 py-1.5 type-label-md cursor-pointer ui-transition ${
                     marketFilter === mkt
-                      ? 'bg-[#0064E0] text-[#FFFFFF]'
-                      : 'text-[#0A1317] hover:text-[#0064E0]'
+                      ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                      : 'text-[var(--color-ink)] hover:text-[var(--color-primary)]'
                   }`}
                 >
                   {mkt === 'ALL' ? 'ทั้งหมด' : mkt}
@@ -236,7 +241,7 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
             </div>
           </div>
 
-          <div className="divide-y divide-[#E2E8F0] -mx-6">
+          <div className="divide-y divide-[var(--color-hairline)] -mx-6">
             {filteredFeed.map((stock) => {
               const isPos = stock.pctChange >= 0;
               const isBuyAction =
@@ -250,13 +255,13 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
               return (
                 <div
                   key={stock.symbol}
-                  className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between hover:bg-[#F8FAFC] ui-transition"
+                  className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between hover:bg-[var(--color-surface-hover)] ui-transition"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <Link
                         href={`/stock/${encodeURIComponent(stock.symbol)}`}
-                        className="type-title-md text-[#0A1317] hover:text-[#0064E0] ui-transition"
+                        className="type-title-md text-[var(--color-ink)] hover:text-[var(--color-primary)] ui-transition"
                       >
                         {stock.symbol}
                       </Link>
@@ -277,13 +282,13 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
                           />
                         )}
                     </div>
-                    <p className="type-body-sm text-[#566065] truncate mt-1">
+                    <p className="type-body-sm text-[var(--color-muted)] truncate mt-1">
                       {stock.thaiName} · RSI(14){' '}
-                      <span className="type-mono-sm text-[#0A1317]">
+                      <span className="type-mono-sm text-[var(--color-ink)]">
                         {formatNumber(stock.rsi14, 1)}
                       </span>{' '}
                       · Stop{' '}
-                      <span className="type-mono-sm text-[#DC2626]">
+                      <span className="type-mono-sm text-[var(--color-danger)]">
                         {formatPrice(stock.suggestedStopLoss, stock.currency)}
                       </span>
                     </p>
@@ -291,12 +296,14 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
 
                   <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
                     <div className="text-left sm:text-right">
-                      <div className="type-mono-md text-[#0A1317]">
+                      <div className="type-mono-md text-[var(--color-ink)]">
                         {formatPrice(stock.lastRawClose, stock.currency)}
                       </div>
                       <div
                         className="type-mono-sm"
-                        style={{ color: isPos ? '#166534' : '#991B1B' }}
+                        style={{
+                          color: isPos ? 'var(--color-positive)' : 'var(--color-negative)',
+                        }}
                       >
                         {formatSignedPct(stock.pctChange)}
                       </div>
@@ -306,8 +313,8 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
                       href={`/stock/${encodeURIComponent(stock.symbol)}`}
                       className={`inline-flex h-10 items-center rounded-full px-4 type-label-lg ui-transition ${
                         isBuyAction
-                          ? 'bg-[#0064E0] text-[#FFFFFF] hover:bg-[#0052B8]'
-                          : 'border border-[#CBD5E1] bg-[#FFFFFF] text-[#0A1317] hover:bg-[#F1F4F7]'
+                          ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:bg-[var(--color-primary-hover)]'
+                          : 'border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)]'
                       }`}
                     >
                       {isBuyAction ? 'วางแผนเข้าซื้อ' : 'ดูรายละเอียด'}
@@ -319,17 +326,17 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
           </div>
         </div>
 
-        {/* Right 4 cols: Recharts 6-Zone CDC Donut */}
+        {/* Right 4 cols: Recharts 6-Zone CDC Donut (Theme-Aware) */}
         <div className="card-primary lg:col-span-4 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="type-headline-md text-[#0A1317]">สัดส่วน 6 โซนสี CDC</h2>
-                <p className="type-body-sm text-[#566065]">
+                <h2 className="type-headline-md text-[var(--color-ink)]">สัดส่วน 6 โซนสี CDC</h2>
+                <p className="type-body-sm text-[var(--color-muted)]">
                   Watchlist ({marketFilter === 'ALL' ? 'SET + US' : marketFilter})
                 </p>
               </div>
-              <span className="rounded-full bg-[#F1F4F7] px-3 py-1 type-mono-sm text-[#0A1317]">
+              <span className="rounded-full bg-[var(--color-surface-subtle)] px-3 py-1 type-mono-sm text-[var(--color-ink)]">
                 {scopedTotal} หุ้น
               </span>
             </div>
@@ -346,7 +353,7 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
                     innerRadius={62}
                     outerRadius={90}
                     paddingAngle={2}
-                    stroke="#FFFFFF"
+                    stroke={donutStroke}
                     strokeWidth={2}
                     isAnimationActive={false}
                   >
@@ -359,20 +366,23 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
                   <Tooltip
                     formatter={(value: number, name: string) => [`${value} หุ้น`, name]}
                     contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      border: '1px solid #E2E8F0',
+                      backgroundColor: 'var(--color-surface)',
+                      border: '1px solid var(--color-hairline)',
                       borderRadius: '16px',
                       boxShadow: 'none',
+                      color: 'var(--color-ink)',
                       fontSize: '12px',
                     }}
+                    itemStyle={{ color: 'var(--color-ink)' }}
+                    labelStyle={{ color: 'var(--color-muted)' }}
                   />
                 </PieChart>
               </ResponsiveContainer>
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                <span className="type-headline-lg text-[#0A1317] tabular-nums">
+                <span className="type-headline-lg text-[var(--color-ink)] tabular-nums">
                   {scopedTotal}
                 </span>
-                <span className="type-label-md text-[#566065]">Symbols</span>
+                <span className="type-label-md text-[var(--color-muted)]">Symbols</span>
               </div>
             </div>
 
@@ -383,19 +393,19 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
                   <Link
                     key={d.zone}
                     href={`/watchlist?zone=${d.zone}`}
-                    className="flex items-center justify-between rounded-full px-3 py-1.5 hover:bg-[#F1F4F7] ui-transition"
+                    className="flex items-center justify-between rounded-full px-3 py-1.5 hover:bg-[var(--color-surface-subtle)] ui-transition"
                   >
                     <div className="flex items-center gap-2.5">
                       <span
                         className="h-2.5 w-2.5 rounded-full"
-                        style={{ backgroundColor: d.color }}
+                        style={{ backgroundColor: d.cssColor }}
                       />
-                      <span className="type-body-sm text-[#0A1317]">{d.name}</span>
-                      <span className="type-label-md text-[#566065]">{d.nameTh}</span>
+                      <span className="type-body-sm text-[var(--color-ink)]">{d.name}</span>
+                      <span className="type-label-md text-[var(--color-muted)]">{d.nameTh}</span>
                     </div>
                     <div className="flex items-center gap-2 type-mono-sm">
-                      <span className="text-[#0A1317]">{d.value}</span>
-                      <span className="text-[#566065] w-11 text-right">
+                      <span className="text-[var(--color-ink)]">{d.value}</span>
+                      <span className="text-[var(--color-muted)] w-11 text-right">
                         {pct.toFixed(0)}%
                       </span>
                     </div>
@@ -405,16 +415,16 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
             </div>
           </div>
 
-          <div className="mt-6 pt-4 border-t border-[#E2E8F0] flex items-center justify-between">
+          <div className="mt-6 pt-4 border-t border-[var(--color-hairline)] flex items-center justify-between">
             <Link
               href="/history"
-              className="type-label-md text-[#0064E0] hover:underline"
+              className="type-label-md text-[var(--color-primary)] hover:underline"
             >
               ดู Signal Audit Log →
             </Link>
             <Link
               href="/settings"
-              className="type-label-md text-[#566065] hover:text-[#0A1317]"
+              className="type-label-md text-[var(--color-muted)] hover:text-[var(--color-ink)]"
             >
               ตั้งค่าความเสี่ยง →
             </Link>

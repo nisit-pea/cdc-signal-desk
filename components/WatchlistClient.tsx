@@ -166,14 +166,14 @@ export function WatchlistClient({
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="type-headline-lg text-[#0A1317]">
+            <h1 className="type-headline-lg text-[var(--color-ink)]">
               Watchlist &amp; Multi-Stock Scanner
             </h1>
-            <span className="rounded-full bg-[#F1F4F7] px-3 py-0.5 type-label-md text-[#566065]">
+            <span className="rounded-full bg-[var(--color-surface-subtle)] px-3 py-0.5 type-label-md text-[var(--color-muted)]">
               {dataSource === 'postgres' ? 'PostgreSQL' : 'Fallback Preview'}
             </span>
           </div>
-          <p className="type-body-sm text-[#566065] mt-1">
+          <p className="type-body-sm text-[var(--color-muted)] mt-1">
             สแกนหุ้น SET &amp; US ด้วย 6 โซน CDC ActionZone V3, State Machine, Wilder&apos;s RSI/ATR และ Corporate Action Guard
           </p>
         </div>
@@ -181,7 +181,7 @@ export function WatchlistClient({
         <button
           type="button"
           onClick={() => setModalOpen(true)}
-          className="inline-flex h-10 items-center gap-2 rounded-full bg-[#0064E0] px-5 type-label-lg text-[#FFFFFF] hover:bg-[#0052B8] cursor-pointer ui-transition self-start md:self-auto"
+          className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--color-primary)] px-5 type-label-lg text-[var(--color-on-primary)] hover:bg-[var(--color-primary-hover)] cursor-pointer ui-transition self-start md:self-auto"
         >
           <Plus className="h-4 w-4" strokeWidth={1.5} />
           <span>เพิ่มหุ้นใน Watchlist</span>
@@ -194,7 +194,7 @@ export function WatchlistClient({
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="relative w-full md:w-80">
             <Search
-              className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#566065]"
+              className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-muted)]"
               strokeWidth={1.5}
             />
             <input
@@ -207,7 +207,7 @@ export function WatchlistClient({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <div className="inline-flex items-center rounded-full bg-[#F1F4F7] p-1">
+            <div className="inline-flex items-center rounded-full bg-[var(--color-surface-subtle)] p-1">
               {(['ALL', 'SET', 'US'] as const).map((mkt) => (
                 <button
                   key={mkt}
@@ -215,8 +215,8 @@ export function WatchlistClient({
                   onClick={() => setMarketFilter(mkt)}
                   className={`rounded-full px-4 py-1.5 type-label-md cursor-pointer ui-transition ${
                     marketFilter === mkt
-                      ? 'bg-[#0064E0] text-[#FFFFFF]'
-                      : 'text-[#0A1317] hover:text-[#0064E0]'
+                      ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                      : 'text-[var(--color-ink)] hover:text-[var(--color-primary)]'
                   }`}
                 >
                   {mkt === 'ALL' ? 'ทั้งหมด' : mkt}
@@ -224,7 +224,7 @@ export function WatchlistClient({
               ))}
             </div>
 
-            <span className="rounded-full bg-[#EBF3FE] px-3 py-1 type-mono-sm text-[#004299]">
+            <span className="rounded-full bg-[var(--color-primary-tint)] px-3 py-1 type-mono-sm text-[var(--color-on-primary-tint)]">
               {filtered.length} / {items.length} หุ้น
             </span>
           </div>
@@ -232,7 +232,7 @@ export function WatchlistClient({
 
         {/* State Machine Filter Chips */}
         <div className="flex flex-wrap items-center gap-2">
-          <span className="type-label-md text-[#566065] mr-1">State Machine:</span>
+          <span className="type-label-md text-[var(--color-muted)] mr-1">State Machine:</span>
           {STATE_CHIPS.map((chip) => {
             const active = signalFilter === chip.value;
             return (
@@ -242,8 +242,8 @@ export function WatchlistClient({
                 onClick={() => setSignalFilter(active ? 'ALL' : chip.value)}
                 className={`rounded-full px-3.5 py-1.5 type-label-md cursor-pointer ui-transition ${
                   active
-                    ? 'bg-[#0064E0] text-[#FFFFFF]'
-                    : 'bg-[#F1F4F7] text-[#0A1317] hover:bg-[#E2E8F0]'
+                    ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                    : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]'
                 }`}
               >
                 {chip.label}
@@ -254,14 +254,14 @@ export function WatchlistClient({
 
         {/* CDC 6-Zone Filter Chips */}
         <div className="flex flex-wrap items-center gap-2">
-          <span className="type-label-md text-[#566065] mr-1">โซน CDC:</span>
+          <span className="type-label-md text-[var(--color-muted)] mr-1">โซน CDC:</span>
           <button
             type="button"
             onClick={() => setZoneFilter('ALL')}
             className={`rounded-full px-3.5 py-1.5 type-label-md cursor-pointer ui-transition ${
               zoneFilter === 'ALL'
-                ? 'bg-[#0064E0] text-[#FFFFFF]'
-                : 'bg-[#F1F4F7] text-[#0A1317] hover:bg-[#E2E8F0]'
+                ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]'
             }`}
           >
             ทั้งหมด
@@ -276,13 +276,15 @@ export function WatchlistClient({
                 onClick={() => setZoneFilter(active ? 'ALL' : z)}
                 className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 type-label-md cursor-pointer ui-transition ${
                   active
-                    ? 'bg-[#0064E0] text-[#FFFFFF]'
-                    : 'bg-[#F1F4F7] text-[#0A1317] hover:bg-[#E2E8F0]'
+                    ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                    : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]'
                 }`}
               >
                 <span
                   className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: active ? '#FFFFFF' : meta.solid }}
+                  style={{
+                    backgroundColor: active ? 'var(--color-on-primary)' : meta.cssSolid,
+                  }}
                 />
                 <span>{meta.nameEn}</span>
               </button>
@@ -294,12 +296,12 @@ export function WatchlistClient({
         <div className="overflow-x-auto -mx-6 px-6">
           <table className="w-full min-w-[980px] border-collapse">
             <thead>
-              <tr className="bg-[#F1F4F7] text-[#566065] type-label-md">
+              <tr className="bg-[var(--color-surface-subtle)] text-[var(--color-muted)] type-label-md">
                 <th className="rounded-l-2xl py-3 px-4 text-left font-medium">
                   <button
                     type="button"
                     onClick={() => toggleSort('symbol')}
-                    className="inline-flex items-center gap-1 hover:text-[#0A1317] cursor-pointer"
+                    className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer"
                   >
                     <span>หุ้น / Corporate Actions</span>
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
@@ -309,7 +311,7 @@ export function WatchlistClient({
                   <button
                     type="button"
                     onClick={() => toggleSort('lastRawClose')}
-                    className="inline-flex items-center gap-1 hover:text-[#0A1317] cursor-pointer"
+                    className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer"
                   >
                     <span>ราคาปิด (Raw)</span>
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
@@ -319,7 +321,7 @@ export function WatchlistClient({
                   <button
                     type="button"
                     onClick={() => toggleSort('pctChange')}
-                    className="inline-flex items-center gap-1 hover:text-[#0A1317] cursor-pointer"
+                    className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer"
                   >
                     <span>เปลี่ยนแปลง</span>
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
@@ -329,7 +331,7 @@ export function WatchlistClient({
                   <button
                     type="button"
                     onClick={() => toggleSort('cdcZone')}
-                    className="inline-flex items-center gap-1 hover:text-[#0A1317] cursor-pointer"
+                    className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer"
                   >
                     <span>โซน CDC</span>
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
@@ -340,7 +342,7 @@ export function WatchlistClient({
                   <button
                     type="button"
                     onClick={() => toggleSort('rsi14')}
-                    className="inline-flex items-center gap-1 hover:text-[#0A1317] cursor-pointer"
+                    className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer"
                   >
                     <span>RSI(14)</span>
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
@@ -350,7 +352,7 @@ export function WatchlistClient({
                   <button
                     type="button"
                     onClick={() => toggleSort('atr14')}
-                    className="inline-flex items-center gap-1 hover:text-[#0A1317] cursor-pointer"
+                    className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer"
                   >
                     <span>ATR(14) / Stop</span>
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
@@ -362,7 +364,7 @@ export function WatchlistClient({
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center type-body-md text-[#566065]">
+                  <td colSpan={8} className="py-12 text-center type-body-md text-[var(--color-muted)]">
                     ไม่พบหุ้นที่ตรงกับเงื่อนไขการกรอง
                   </td>
                 </tr>
@@ -380,13 +382,13 @@ export function WatchlistClient({
                   return (
                     <tr
                       key={s.symbol}
-                      className="border-b border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] ui-transition"
+                      className="border-b border-[var(--color-hairline)] bg-[var(--color-surface)] hover:bg-[var(--color-surface-hover)] ui-transition"
                     >
                       <td className="py-3.5 px-4">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Link
                             href={`/stock/${encodeURIComponent(s.symbol)}`}
-                            className="type-title-md text-[#0A1317] hover:text-[#0064E0] ui-transition"
+                            className="type-title-md text-[var(--color-ink)] hover:text-[var(--color-primary)] ui-transition"
                           >
                             {s.symbol}
                           </Link>
@@ -399,18 +401,20 @@ export function WatchlistClient({
                               />
                             )}
                         </div>
-                        <p className="type-body-sm text-[#566065] truncate max-w-[240px]">
+                        <p className="type-body-sm text-[var(--color-muted)] truncate max-w-[240px]">
                           {s.thaiName}
                         </p>
                       </td>
 
-                      <td className="py-3.5 px-4 text-right type-mono-md text-[#0A1317]">
+                      <td className="py-3.5 px-4 text-right type-mono-md text-[var(--color-ink)]">
                         {formatPrice(s.lastRawClose, s.currency)}
                       </td>
 
                       <td
                         className="py-3.5 px-4 text-right type-mono-md"
-                        style={{ color: isPos ? '#166534' : '#991B1B' }}
+                        style={{
+                          color: isPos ? 'var(--color-positive)' : 'var(--color-negative)',
+                        }}
                       >
                         {formatSignedPct(s.pctChange)}
                       </td>
@@ -423,24 +427,26 @@ export function WatchlistClient({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <StateSignalPill signal={s.activeSignal} />
                           {s.bullDivMemory && s.memoryBarsRemaining > 0 && (
-                            <span className="rounded-full bg-[#F1F4F7] px-2.5 py-0.5 type-mono-sm text-[#566065]">
+                            <span className="rounded-full bg-[var(--color-surface-subtle)] px-2.5 py-0.5 type-mono-sm text-[var(--color-muted)]">
                               TTL {s.memoryBarsRemaining}d
                             </span>
                           )}
                         </div>
                       </td>
 
-                      <td className="py-3.5 px-4 text-right type-mono-md text-[#0A1317]">
+                      <td className="py-3.5 px-4 text-right type-mono-md text-[var(--color-ink)]">
                         {formatNumber(s.rsi14, 1)}
                       </td>
 
                       <td className="py-3.5 px-4 text-right">
-                        <div className="type-mono-md text-[#0A1317]">
+                        <div className="type-mono-md text-[var(--color-ink)]">
                           {formatNumber(s.atr14, 2)}
                         </div>
-                        <div className="type-mono-sm text-[#DC2626]">
+                        <div className="type-mono-sm text-[var(--color-danger)]">
                           {s.corporateActionGuard.suppressStopAlert ? (
-                            <span className="text-[#004299]">Ex-Date Guard</span>
+                            <span className="text-[var(--color-on-primary-tint)]">
+                              Ex-Date Guard
+                            </span>
                           ) : (
                             <>
                               Stop {formatPrice(s.suggestedStopLoss, s.currency)} (T{' '}
@@ -456,8 +462,8 @@ export function WatchlistClient({
                             href={`/stock/${encodeURIComponent(s.symbol)}`}
                             className={`inline-flex h-9 items-center rounded-full px-4 type-label-md ui-transition ${
                               canPlanBuy
-                                ? 'bg-[#0064E0] text-[#FFFFFF] hover:bg-[#0052B8]'
-                                : 'border border-[#CBD5E1] bg-[#FFFFFF] text-[#0A1317] hover:bg-[#F1F4F7]'
+                                ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:bg-[var(--color-primary-hover)]'
+                                : 'border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)]'
                             }`}
                           >
                             {canPlanBuy ? 'วางแผนเข้าซื้อ' : 'ดูรายละเอียด'}
@@ -473,28 +479,28 @@ export function WatchlistClient({
         </div>
       </div>
 
-      {/* Add Stock Flat Modal (28px radius, 1px hairline, NO heavy shadow or glassmorphism) */}
+      {/* Add Stock Flat Modal (28px radius, 1px hairline, NO shadow/glassmorphism) */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A1317]/40 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-watchlist-title"
         >
-          <div className="w-full max-w-md rounded-[28px] border border-[#E2E8F0] bg-[#FFFFFF] p-6 space-y-5">
-            <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
+          <div className="w-full max-w-md rounded-[28px] border border-[var(--color-hairline)] bg-[var(--color-surface)] p-6 space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--color-hairline)]">
               <div>
-                <h2 id="add-watchlist-title" className="type-headline-md text-[#0A1317]">
+                <h2 id="add-watchlist-title" className="type-headline-md text-[var(--color-ink)]">
                   เพิ่มหุ้นใน Watchlist
                 </h2>
-                <p className="type-body-sm text-[#566065]">
+                <p className="type-body-sm text-[var(--color-muted)]">
                   บันทึกลงตาราง <code className="type-mono-sm">watchlist_symbols</code>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F1F4F7] text-[#566065] hover:text-[#0A1317] cursor-pointer ui-transition"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-surface-subtle)] text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer ui-transition"
                 aria-label="ปิดหน้าต่าง"
               >
                 <X className="h-4 w-4" strokeWidth={1.5} />
@@ -503,8 +509,10 @@ export function WatchlistClient({
 
             <form onSubmit={handleAddSubmit} className="space-y-4">
               <div>
-                <label className="block type-label-md text-[#566065] mb-1.5">ตลาด (Market)</label>
-                <div className="inline-flex rounded-full bg-[#F1F4F7] p-1">
+                <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
+                  ตลาด (Market)
+                </label>
+                <div className="inline-flex rounded-full bg-[var(--color-surface-subtle)] p-1">
                   {(['SET', 'US'] as const).map((mkt) => (
                     <button
                       key={mkt}
@@ -512,8 +520,8 @@ export function WatchlistClient({
                       onClick={() => setNewMarket(mkt)}
                       className={`rounded-full px-5 py-1.5 type-label-lg cursor-pointer ui-transition ${
                         newMarket === mkt
-                          ? 'bg-[#0064E0] text-[#FFFFFF]'
-                          : 'text-[#0A1317]'
+                          ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                          : 'text-[var(--color-ink)]'
                       }`}
                     >
                       {mkt === 'SET' ? 'SET (หุ้นไทย)' : 'US (หุ้นสหรัฐฯ)'}
@@ -523,7 +531,7 @@ export function WatchlistClient({
               </div>
 
               <div>
-                <label className="block type-label-md text-[#566065] mb-1.5">
+                <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
                   ชื่อย่อหุ้น (Symbol) *
                 </label>
                 <input
@@ -539,7 +547,7 @@ export function WatchlistClient({
               </div>
 
               <div>
-                <label className="block type-label-md text-[#566065] mb-1.5">
+                <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
                   ชื่อบริษัท (ไม่บังคับ)
                 </label>
                 <input
@@ -552,7 +560,7 @@ export function WatchlistClient({
               </div>
 
               <div>
-                <label className="block type-label-md text-[#566065] mb-1.5">
+                <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
                   กลุ่มอุตสาหกรรม (ไม่บังคับ)
                 </label>
                 <input
@@ -565,7 +573,7 @@ export function WatchlistClient({
               </div>
 
               {formError && (
-                <div className="rounded-[16px] bg-[#FEF2F2] px-4 py-2.5 type-body-sm text-[#991B1B]">
+                <div className="rounded-[16px] bg-[var(--zone-red-tint)] px-4 py-2.5 type-body-sm text-[var(--zone-red-on-tint)]">
                   {formError}
                 </div>
               )}
@@ -574,14 +582,14 @@ export function WatchlistClient({
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="inline-flex h-10 items-center rounded-full border border-[#CBD5E1] bg-[#FFFFFF] px-5 type-label-lg text-[#0A1317] hover:bg-[#F1F4F7] cursor-pointer ui-transition"
+                  className="inline-flex h-10 items-center rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] px-5 type-label-lg text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)] cursor-pointer ui-transition"
                 >
                   ยกเลิก
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="inline-flex h-10 items-center rounded-full bg-[#0064E0] px-5 type-label-lg text-[#FFFFFF] hover:bg-[#0052B8] disabled:opacity-50 cursor-pointer ui-transition"
+                  className="inline-flex h-10 items-center rounded-full bg-[var(--color-primary)] px-5 type-label-lg text-[var(--color-on-primary)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50 cursor-pointer ui-transition"
                 >
                   {submitting ? 'กำลังบันทึก...' : 'บันทึกเข้า Watchlist'}
                 </button>

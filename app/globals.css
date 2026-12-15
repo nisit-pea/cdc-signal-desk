@@ -1,10 +1,13 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  /* Core Brand & Surfaces (Light Mode Only — DESIGN.md) */
-  --color-canvas-white: #FFFFFF;
-  --color-soft-cloud: #F1F4F7;
-  --color-deep-ink: #0A1317;
+  /* Core Brand & Surfaces — Light Mode (DESIGN.md) */
+  --color-canvas: #FFFFFF;
+  --color-surface: #FFFFFF;
+  --color-surface-subtle: #F1F4F7;
+  --color-surface-hover: #F8FAFC;
+  --color-ink: #0A1317;
   --color-muted: #566065;
   --color-primary: #0064E0;
   --color-primary-hover: #0052B8;
@@ -13,9 +16,8 @@
   --color-on-primary-tint: #004299;
   --color-hairline: #E2E8F0;
   --color-outline: #CBD5E1;
-  --color-row-hover: #F8FAFC;
 
-  /* Semantic 6-Zone CDC ActionZone Palette */
+  /* Semantic 6-Zone CDC ActionZone Palette — Light Mode */
   --zone-green-solid: #31A24C;
   --zone-green-on-solid: #0A1317;
   --zone-green-tint: #EAF7ED;
@@ -45,6 +47,64 @@
   --zone-blue-on-solid: #FFFFFF;
   --zone-blue-tint: #EFF6FF;
   --zone-blue-on-tint: #1E40AF;
+
+  /* Semantic Delta / Risk Text Tokens */
+  --color-positive: #166534;
+  --color-negative: #991B1B;
+  --color-danger: #DC2626;
+}
+
+.dark {
+  /* Core Brand & Surfaces — Dark Mode (DESIGN.md) */
+  --color-canvas: #0A1317;
+  --color-surface: #111C22;
+  --color-surface-subtle: #18252D;
+  --color-surface-hover: #1E2E38;
+  --color-ink: #F1F5F9;
+  --color-muted: #94A3B8;
+  --color-primary: #1A73E8;
+  --color-primary-hover: #3B82F6;
+  --color-on-primary: #FFFFFF;
+  --color-primary-tint: #0F294A;
+  --color-on-primary-tint: #7CC0FF;
+  --color-hairline: #1F2F3A;
+  --color-outline: #334857;
+
+  /* Semantic 6-Zone CDC ActionZone Palette — Dark Mode */
+  --zone-green-solid: #31A24C;
+  --zone-green-on-solid: #0A1317;
+  --zone-green-tint: #0F291A;
+  --zone-green-on-tint: #6EE787;
+
+  --zone-yellow-solid: #EAB308;
+  --zone-yellow-on-solid: #0A1317;
+  --zone-yellow-tint: #2D2408;
+  --zone-yellow-on-tint: #FDE047;
+
+  --zone-orange-solid: #F97316;
+  --zone-orange-on-solid: #0A1317;
+  --zone-orange-tint: #2E180A;
+  --zone-orange-on-tint: #FDBA74;
+
+  --zone-red-solid: #EF4444;
+  --zone-red-on-solid: #FFFFFF;
+  --zone-red-tint: #2E1215;
+  --zone-red-on-tint: #FCA5A5;
+
+  --zone-light-blue-solid: #38BDF8;
+  --zone-light-blue-on-solid: #0A1317;
+  --zone-light-blue-tint: #0B2536;
+  --zone-light-blue-on-tint: #7DD3FC;
+
+  --zone-blue-solid: #3B82F6;
+  --zone-blue-on-solid: #FFFFFF;
+  --zone-blue-tint: #0F2447;
+  --zone-blue-on-tint: #93C5FD;
+
+  /* Semantic Delta / Risk Text Tokens */
+  --color-positive: #6EE787;
+  --color-negative: #FCA5A5;
+  --color-danger: #EF4444;
 }
 
 @theme inline {
@@ -56,8 +116,8 @@
 @layer base {
   html,
   body {
-    background-color: var(--color-canvas-white);
-    color: var(--color-deep-ink);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
     font-family: var(--font-sans), system-ui, sans-serif;
     font-size: 14px;
     line-height: 22px;
@@ -165,20 +225,28 @@
 }
 
 /* Cobalt Minimal UI Surfaces — Flat 1px hairlines, ZERO shadows/glassmorphism */
-.hero-gradient {
+.hero-gradient,
+.hero-card {
   background: linear-gradient(135deg, #0A1317 0%, #0064E0 100%);
-  color: #FFFFFF;
+  color: var(--color-on-primary);
+}
+
+.dark .hero-gradient,
+.dark .hero-card {
+  background: linear-gradient(135deg, #0D1B24 0%, #004EB3 100%);
+  border: 1px solid #1E3A5F;
 }
 
 .card-primary {
-  background-color: var(--color-canvas-white);
+  background-color: var(--color-surface);
   border: 1px solid var(--color-hairline);
   border-radius: 28px;
   padding: 24px;
 }
 
-.card-kpi {
-  background-color: var(--color-soft-cloud);
+.card-kpi,
+.card-secondary {
+  background-color: var(--color-surface-subtle);
   border: 1px solid var(--color-hairline);
   border-radius: 24px;
   padding: 20px;
@@ -193,14 +261,18 @@
 }
 
 .cobalt-input {
-  background-color: var(--color-soft-cloud);
+  background-color: var(--color-surface-subtle);
   border: 1px solid transparent;
   border-radius: 16px;
-  color: var(--color-deep-ink);
+  color: var(--color-ink);
   outline: none;
   transition:
     background-color 120ms ease-out,
     border-color 120ms ease-out;
+}
+
+.cobalt-input::placeholder {
+  color: var(--color-muted);
 }
 
 .cobalt-input:hover {
@@ -208,19 +280,23 @@
 }
 
 .cobalt-input:focus {
-  background-color: var(--color-canvas-white);
+  background-color: var(--color-surface);
   border-color: var(--color-primary);
 }
 
 .cobalt-search {
-  background-color: var(--color-soft-cloud);
+  background-color: var(--color-surface-subtle);
   border: 1px solid transparent;
   border-radius: 100px;
-  color: var(--color-deep-ink);
+  color: var(--color-ink);
   outline: none;
   transition:
     background-color 120ms ease-out,
     border-color 120ms ease-out;
+}
+
+.cobalt-search::placeholder {
+  color: var(--color-muted);
 }
 
 .cobalt-search:hover {
@@ -228,6 +304,6 @@
 }
 
 .cobalt-search:focus {
-  background-color: var(--color-canvas-white);
+  background-color: var(--color-surface);
   border-color: var(--color-primary);
 }

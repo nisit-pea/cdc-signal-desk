@@ -91,20 +91,20 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
         {allSymbols.map((s) => {
           const active = s.symbol === stock.symbol;
-          const color = CDC_ZONES[s.cdcZone].solid;
+          const color = CDC_ZONES[s.cdcZone].cssSolid;
           return (
             <Link
               key={s.symbol}
               href={`/stock/${encodeURIComponent(s.symbol)}`}
               className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 type-label-md whitespace-nowrap ui-transition ${
                 active
-                  ? 'bg-[#0064E0] text-[#FFFFFF]'
-                  : 'bg-[#F1F4F7] text-[#0A1317] hover:bg-[#E2E8F0]'
+                  ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                  : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]'
               }`}
             >
               <span
                 className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: active ? '#FFFFFF' : color }}
+                style={{ backgroundColor: active ? 'var(--color-on-primary)' : color }}
               />
               <span>{s.symbol}</span>
               <span className="opacity-70 text-[11px]">{s.market}</span>
@@ -118,7 +118,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="type-headline-lg text-[#0A1317]">{stock.symbol}</h1>
+              <h1 className="type-headline-lg text-[var(--color-ink)]">{stock.symbol}</h1>
               <MarketTag market={stock.market} />
               <ZoneBadge zone={stock.cdcZone} />
               <StateSignalPill
@@ -136,11 +136,11 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                   />
                 )}
             </div>
-            <p className="type-body-md text-[#566065]">
+            <p className="type-body-md text-[var(--color-muted)]">
               {stock.name} · {stock.thaiName} ·{' '}
-              <span className="text-[#0A1317]">{stock.sector}</span>
+              <span className="text-[var(--color-ink)]">{stock.sector}</span>
             </p>
-            <p className="type-body-sm text-[#566065]">
+            <p className="type-body-sm text-[var(--color-muted)]">
               {zoneMeta.meaningTh} ·{' '}
               <span className="type-mono-sm">
                 Tick {stock.effectiveTickSize} · Board Lot {stock.boardLotSize} · Regime{' '}
@@ -150,15 +150,17 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
           </div>
 
           <div className="md:text-right">
-            <p className="type-label-md text-[#566065]">
+            <p className="type-label-md text-[var(--color-muted)]">
               ราคาปิด Raw Close ({stock.lastTradeDate})
             </p>
-            <p className="type-display-lg text-[#0A1317] tabular-nums">
+            <p className="type-display-lg text-[var(--color-ink)] tabular-nums">
               {formatPrice(stock.lastRawClose, stock.currency)}
             </p>
             <p
               className="type-mono-md"
-              style={{ color: isPos ? '#166534' : '#991B1B' }}
+              style={{
+                color: isPos ? 'var(--color-positive)' : 'var(--color-negative)',
+              }}
             >
               {formatSignedPct(stock.pctChange)}
             </p>
@@ -168,9 +170,12 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
         {/* Corporate Action Guard Banner */}
         {stock.corporateActionGuard.flaggedWithin14Days &&
           stock.corporateActionGuard.action && (
-            <div className="rounded-[20px] border border-[#E2E8F0] bg-[#F1F4F7] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 type-body-sm text-[#0A1317]">
-                <CalendarClock className="h-4 w-4 text-[#0064E0] shrink-0" strokeWidth={1.5} />
+            <div className="rounded-[20px] border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 type-body-sm text-[var(--color-ink)]">
+                <CalendarClock
+                  className="h-4 w-4 text-[var(--color-primary)] shrink-0"
+                  strokeWidth={1.5}
+                />
                 <span>
                   <strong>Corporate Action Guard:</strong>{' '}
                   {stock.corporateActionGuard.isExDateToday
@@ -179,7 +184,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                 </span>
               </div>
               {stock.corporateActionGuard.suppressStopAlert && (
-                <span className="rounded-full bg-[#EBF3FE] px-3 py-1 type-label-md text-[#004299]">
+                <span className="rounded-full bg-[var(--color-primary-tint)] px-3 py-1 type-label-md text-[var(--color-on-primary-tint)]">
                   Ex-Date Stop Guard Active
                 </span>
               )}
@@ -203,29 +208,31 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
           <div className="card-primary space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="type-headline-md text-[#0A1317]">
+                <h2 className="type-headline-md text-[var(--color-ink)]">
                   Non-Repainting Wilder&apos;s RSI Divergence (4-Tier Filter)
                 </h2>
-                <p className="type-body-sm text-[#566065]">
+                <p className="type-body-sm text-[var(--color-muted)]">
                   Dual-Confirmed Pivot (lbL={settings.pivotLbL}, lbR={settings.pivotLbR}) · ระยะ 5–60 แท่ง · Alignment ≤ 2 แท่ง · No-Crossing
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EBF3FE] px-3 py-1 type-label-md text-[#004299]">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-primary-tint)] px-3 py-1 type-label-md text-[var(--color-on-primary-tint)]">
                 <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.5} />
                 Zero-Repaint Verified
               </span>
             </div>
 
             {divergences.length === 0 ? (
-              <div className="rounded-[20px] bg-[#F1F4F7] p-4 type-body-sm text-[#566065] flex items-center gap-2.5">
-                <Info className="h-4 w-4 text-[#0064E0] shrink-0" strokeWidth={1.5} />
-                <span>ยังไม่พบสัญญาณ RSI Divergence ที่ผ่านเกณฑ์ 4 ชั้นในช่วง {bars.length} วันล่าสุด</span>
+              <div className="rounded-[20px] bg-[var(--color-surface-subtle)] p-4 type-body-sm text-[var(--color-muted)] flex items-center gap-2.5">
+                <Info className="h-4 w-4 text-[var(--color-primary)] shrink-0" strokeWidth={1.5} />
+                <span>
+                  ยังไม่พบสัญญาณ RSI Divergence ที่ผ่านเกณฑ์ 4 ชั้นในช่วง {bars.length} วันล่าสุด
+                </span>
               </div>
             ) : (
               <div className="overflow-x-auto -mx-6 px-6">
                 <table className="w-full min-w-[600px] border-collapse">
                   <thead>
-                    <tr className="bg-[#F1F4F7] text-[#566065] type-label-md">
+                    <tr className="bg-[var(--color-surface-subtle)] text-[var(--color-muted)] type-label-md">
                       <th className="rounded-l-2xl py-2.5 px-4 text-left font-medium">สัญญาณ</th>
                       <th className="py-2.5 px-4 text-left font-medium">Pivot 1 → Pivot 2</th>
                       <th className="py-2.5 px-4 text-left font-medium">วันยืนยัน (+lbR)</th>
@@ -240,7 +247,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                       .map((d) => (
                         <tr
                           key={d.id}
-                          className="border-b border-[#E2E8F0] hover:bg-[#F8FAFC] ui-transition"
+                          className="border-b border-[var(--color-hairline)] bg-[var(--color-surface)] hover:bg-[var(--color-surface-hover)] ui-transition"
                         >
                           <td className="py-3 px-4">
                             <StateSignalPill
@@ -253,17 +260,17 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                               }
                             />
                           </td>
-                          <td className="py-3 px-4 type-mono-sm text-[#566065]">
+                          <td className="py-3 px-4 type-mono-sm text-[var(--color-muted)]">
                             {d.pivot1Time} → {d.pivot2Time} ({d.barsBetween}d)
                           </td>
-                          <td className="py-3 px-4 type-mono-sm text-[#0A1317]">
+                          <td className="py-3 px-4 type-mono-sm text-[var(--color-ink)]">
                             {d.confirmTime}
                           </td>
-                          <td className="py-3 px-4 text-right type-mono-sm text-[#0A1317]">
+                          <td className="py-3 px-4 text-right type-mono-sm text-[var(--color-ink)]">
                             {formatPrice(d.pivot1RawPrice, stock.currency)} →{' '}
                             {formatPrice(d.pivot2RawPrice, stock.currency)}
                           </td>
-                          <td className="py-3 px-4 text-right type-mono-sm text-[#0064E0]">
+                          <td className="py-3 px-4 text-right type-mono-sm text-[var(--color-primary)]">
                             {formatNumber(d.pivot1Rsi, 1)} → {formatNumber(d.pivot2Rsi, 1)}
                           </td>
                         </tr>
@@ -279,16 +286,16 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
         <div className="lg:col-span-4 space-y-6">
           <div className="card-primary space-y-5">
             <div>
-              <h2 className="type-headline-md text-[#0A1317]">
+              <h2 className="type-headline-md text-[var(--color-ink)]">
                 ATR Position Sizing Calculator
               </h2>
-              <p className="type-body-sm text-[#566065]">
+              <p className="type-body-sm text-[var(--color-muted)]">
                 Tick Size ตลท. 16 พ.ย. 2569 · Board Lot {calc.boardLot} · รวมค่าคอมไป-กลับ
               </p>
             </div>
 
             {stock.bearDivCaution && (
-              <div className="rounded-[20px] bg-[#FFF7ED] px-4 py-3 type-body-sm text-[#9A3412] flex items-start gap-2.5">
+              <div className="rounded-[20px] bg-[var(--zone-orange-tint)] px-4 py-3 type-body-sm text-[var(--zone-orange-on-tint)] flex items-start gap-2.5">
                 <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={1.5} />
                 <span>
                   <strong>BEAR_CAUTION (งดเพิ่มไม้):</strong> กระชับ Trailing Stop เป็น{' '}
@@ -301,41 +308,41 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
             {/* Hero Output Summary Card (Deep Ink -> Cobalt, 28px radius, zero shadow) */}
             <div className="hero-gradient rounded-[28px] p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="type-label-md text-[#FFFFFF]/80">จำนวนหุ้นที่แนะนำ</span>
-                <span className="rounded-full bg-[#FFFFFF]/15 px-2.5 py-0.5 type-label-md text-[#FFFFFF]">
+                <span className="type-label-md text-white/80">จำนวนหุ้นที่แนะนำ</span>
+                <span className="rounded-full bg-white/15 px-2.5 py-0.5 type-label-md text-white">
                   {mkt === 'US' ? 'Lot 1 Share' : `Board Lot ${calc.boardLot}`}
                 </span>
               </div>
 
               <div className="flex items-baseline gap-2">
-                <span className="type-display-lg text-[#FFFFFF] tabular-nums">
+                <span className="type-display-lg text-white tabular-nums">
                   {formatInteger(calc.shares)}
                 </span>
-                <span className="type-body-md text-[#FFFFFF]/80">หุ้น</span>
+                <span className="type-body-md text-white/80">หุ้น</span>
               </div>
 
               {calc.cappedByMaxPosition && calc.shares > 0 && (
-                <div className="rounded-full bg-[#FFFFFF]/15 px-3 py-1 type-label-md text-[#FFFFFF] inline-block">
+                <div className="rounded-full bg-white/15 px-3 py-1 type-label-md text-white inline-block">
                   จำกัดด้วยเพดาน Max Position {maxPosPct}%
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3 pt-3 border-t border-[#FFFFFF]/15">
+              <div className="grid grid-cols-2 gap-3 pt-3 border-t border-white/15">
                 <div>
-                  <p className="type-label-md text-[#FFFFFF]/70">มูลค่าไม้ซื้อ</p>
-                  <p className="type-mono-md text-[#FFFFFF] mt-0.5">
+                  <p className="type-label-md text-white/70">มูลค่าไม้ซื้อ</p>
+                  <p className="type-mono-md text-white mt-0.5">
                     {formatCurrencyAmount(calc.positionValue, stock.currency)}
                   </p>
-                  <p className="type-mono-sm text-[#FFFFFF]/75">
+                  <p className="type-mono-sm text-white/75">
                     {calc.portfolioWeightPct.toFixed(1)}% ของพอร์ต
                   </p>
                 </div>
                 <div>
-                  <p className="type-label-md text-[#FFFFFF]/70">เสี่ยงสุทธิ (รวมค่าคอม)</p>
-                  <p className="type-mono-md text-[#FFFFFF] mt-0.5">
+                  <p className="type-label-md text-white/70">เสี่ยงสุทธิ (รวมค่าคอม)</p>
+                  <p className="type-mono-md text-white mt-0.5">
                     {formatCurrencyAmount(calc.totalRiskWithFees, stock.currency)}
                   </p>
-                  <p className="type-mono-sm text-[#FFFFFF]/75">
+                  <p className="type-mono-sm text-white/75">
                     {calc.actualRiskPct.toFixed(2)}% (Stop -{calc.stopDistancePct.toFixed(2)}%)
                   </p>
                 </div>
@@ -345,7 +352,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
             {/* Inputs */}
             <div className="space-y-3.5">
               <div>
-                <label className="block type-label-md text-[#566065] mb-1">
+                <label className="block type-label-md text-[var(--color-muted)] mb-1">
                   เงินทุนพอร์ต {mkt} ({stock.currency})
                 </label>
                 <input
@@ -360,7 +367,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block type-label-md text-[#566065] mb-1">
+                  <label className="block type-label-md text-[var(--color-muted)] mb-1">
                     ราคาเข้าซื้อ (Raw)
                   </label>
                   <input
@@ -373,7 +380,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                   />
                 </div>
                 <div>
-                  <label className="block type-label-md text-[#566065] mb-1">
+                  <label className="block type-label-md text-[var(--color-muted)] mb-1">
                     Risk / ไม้ (%)
                   </label>
                   <input
@@ -390,8 +397,10 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="type-label-md text-[#566065]">Stop Loss ({stock.currency})</label>
-                  <span className="type-mono-sm text-[#0064E0]">
+                  <label className="type-label-md text-[var(--color-muted)]">
+                    Stop Loss ({stock.currency})
+                  </label>
+                  <span className="type-mono-sm text-[var(--color-primary)]">
                     Floored: {formatPrice(calc.stopLoss, stock.currency)} (T {calc.stopTick})
                   </span>
                 </div>
@@ -409,7 +418,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                       key={m}
                       type="button"
                       onClick={() => applyStopPreset(m)}
-                      className="rounded-full bg-[#F1F4F7] px-3 py-1 type-mono-sm text-[#0A1317] hover:bg-[#EBF3FE] hover:text-[#004299] cursor-pointer ui-transition"
+                      className="rounded-full bg-[var(--color-surface-subtle)] px-3 py-1 type-mono-sm text-[var(--color-ink)] hover:bg-[var(--color-primary-tint)] hover:text-[var(--color-on-primary-tint)] cursor-pointer ui-transition"
                     >
                       {m}× ATR
                     </button>
@@ -417,7 +426,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                   <button
                     type="button"
                     onClick={() => applyStopPreset('ema26')}
-                    className="rounded-full bg-[#F1F4F7] px-3 py-1 type-label-md text-[#0A1317] hover:bg-[#EBF3FE] hover:text-[#004299] cursor-pointer ui-transition"
+                    className="rounded-full bg-[var(--color-surface-subtle)] px-3 py-1 type-label-md text-[var(--color-ink)] hover:bg-[var(--color-primary-tint)] hover:text-[var(--color-on-primary-tint)] cursor-pointer ui-transition"
                   >
                     EMA 26
                   </button>
@@ -426,7 +435,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block type-label-md text-[#566065] mb-1">
+                  <label className="block type-label-md text-[var(--color-muted)] mb-1">
                     Max Position (%)
                   </label>
                   <input
@@ -440,7 +449,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                   />
                 </div>
                 <div>
-                  <label className="block type-label-md text-[#566065] mb-1">
+                  <label className="block type-label-md text-[var(--color-muted)] mb-1">
                     ค่าคอมต่อขา (%) {mkt === 'SET' ? '+VAT' : ''}
                   </label>
                   <input
@@ -456,37 +465,41 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
               </div>
 
               {!calc.isValid && (
-                <div className="rounded-[16px] bg-[#FEF2F2] px-4 py-2.5 type-body-sm text-[#991B1B]">
+                <div className="rounded-[16px] bg-[var(--zone-red-tint)] px-4 py-2.5 type-body-sm text-[var(--zone-red-on-tint)]">
                   ราคา Stop Loss ต้องต่ำกว่าราคาเข้าซื้อ
                 </div>
               )}
 
               {/* Round-Trip Fee & R-Multiple Breakdown */}
-              <div className="rounded-[20px] bg-[#F1F4F7] p-4 space-y-2">
-                <p className="type-label-md text-[#566065]">
+              <div className="rounded-[20px] bg-[var(--color-surface-subtle)] p-4 space-y-2">
+                <p className="type-label-md text-[var(--color-muted)]">
                   สรุปค่าธรรมเนียมไป-กลับ &amp; เป้าหมาย R-Multiple
                 </p>
                 <div className="flex items-center justify-between type-body-sm">
-                  <span className="text-[#566065]">ค่าธรรมเนียมไป-กลับ (Buy+Sell)</span>
-                  <span className="type-mono-md text-[#0A1317]">
+                  <span className="text-[var(--color-muted)]">ค่าธรรมเนียมไป-กลับ (Buy+Sell)</span>
+                  <span className="type-mono-md text-[var(--color-ink)]">
                     {formatPrice(calc.roundTripFeeAmount, stock.currency)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between type-body-sm">
-                  <span className="text-[#566065]">จุดคุ้มทุน (Break-Even)</span>
-                  <span className="type-mono-md text-[#0A1317]">
+                  <span className="text-[var(--color-muted)]">จุดคุ้มทุน (Break-Even)</span>
+                  <span className="type-mono-md text-[var(--color-ink)]">
                     {formatPrice(calc.breakEvenPrice, stock.currency)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between type-body-sm pt-1 border-t border-[#E2E8F0]">
-                  <span className="text-[#566065]">เป้า 2R ({formatPrice(calc.target2R, stock.currency)})</span>
-                  <span className="type-mono-md text-[#166534]">
+                <div className="flex items-center justify-between type-body-sm pt-1 border-t border-[var(--color-hairline)]">
+                  <span className="text-[var(--color-muted)]">
+                    เป้า 2R ({formatPrice(calc.target2R, stock.currency)})
+                  </span>
+                  <span className="type-mono-md text-[var(--color-positive)]">
                     +{formatCurrencyAmount(calc.netProfit2R, stock.currency)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between type-body-sm">
-                  <span className="text-[#566065]">เป้า 3R ({formatPrice(calc.target3R, stock.currency)})</span>
-                  <span className="type-mono-md text-[#0064E0]">
+                  <span className="text-[var(--color-muted)]">
+                    เป้า 3R ({formatPrice(calc.target3R, stock.currency)})
+                  </span>
+                  <span className="type-mono-md text-[var(--color-primary)]">
                     +{formatCurrencyAmount(calc.netProfit3R, stock.currency)}
                   </span>
                 </div>

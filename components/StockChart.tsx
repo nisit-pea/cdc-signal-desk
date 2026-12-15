@@ -11,11 +11,53 @@ import {
   type SeriesMarker,
   type Time,
 } from 'lightweight-charts';
+import { useTheme } from '@/components/ThemeProvider';
 import { formatNumber, formatPrice } from '@/lib/format';
 import type { DivergenceMarker, OHLCVBarPoint, WatchlistItemState } from '@/lib/types';
-import { CDC_ZONES } from '@/lib/zones';
+import { getZoneSolidColor } from '@/lib/zones';
 
 type RangeBars = 60 | 120 | 240;
+
+const CHART_THEME = {
+  light: {
+    background: '#FFFFFF',
+    text: '#566065',
+    grid: '#F1F4F7',
+    border: '#E2E8F0',
+    crosshairLine: '#CBD5E1',
+    crosshairLabelBg: '#0A1317',
+    ema12: '#0064E0',
+    ema26: '#F97316',
+    atrStop: '#DC2626',
+    rsiLine: '#0064E0',
+    rsi70_30: '#CBD5E1',
+    rsi50: '#94A3B8',
+    up: '#31A24C',
+    down: '#DC2626',
+    bullMarker: '#0064E0',
+    hiddenBullMarker: '#EAB308',
+    bearMarker: '#F97316',
+  },
+  dark: {
+    background: '#111C22',
+    text: '#94A3B8',
+    grid: '#1A2831',
+    border: '#1F2F3A',
+    crosshairLine: '#334857',
+    crosshairLabelBg: '#1A73E8',
+    ema12: '#3B82F6',
+    ema26: '#F97316',
+    atrStop: '#EF4444',
+    rsiLine: '#3B82F6',
+    rsi70_30: '#334857',
+    rsi50: '#64748B',
+    up: '#31A24C',
+    down: '#EF4444',
+    bullMarker: '#3B82F6',
+    hiddenBullMarker: '#EAB308',
+    bearMarker: '#F97316',
+  },
+} as const;
 
 export function StockChart({
   stock,
@@ -35,6 +77,9 @@ export function StockChart({
   const priceContainerRef = useRef<HTMLDivElement | null>(null);
   const rsiContainerRef = useRef<HTMLDivElement | null>(null);
 
+  const { theme, mounted } = useTheme();
+  const activeTheme = mounted ? theme : 'light';
+
   const [rangeBars, setRangeBars] = useState<RangeBars>(120);
   const [showEma, setShowEma] = useState(true);
   const [showStop, setShowStop] = useState(true);
@@ -51,16 +96,18 @@ export function StockChart({
     const rsiEl = rsiContainerRef.current;
     if (!priceEl || !rsiEl || visibleBars.length === 0) return;
 
+    const palette = CHART_THEME[activeTheme];
+
     const commonLayout = {
-      background: { type: ColorType.Solid, color: '#FFFFFF' },
-      textColor: '#566065',
+      background: { type: ColorType.Solid, color: palette.background },
+      textColor: palette.text,
       fontFamily: "'Red Hat Mono', 'Noto Sans Thai', monospace",
       fontSize: 12,
     };
 
     const commonGrid = {
-      vertLines: { color: '#F1F4F7' },
-      horzLines: { color: '#F1F4F7' },
+      vertLines: { color: palette.grid },
+      horzLines: { color: palette.grid },
     };
 
     const priceChart = createChart(priceEl, {
@@ -69,31 +116,37 @@ export function StockChart({
       layout: commonLayout,
       grid: commonGrid,
       crosshair: {
-        vertLine: { color: '#CBD5E1', labelBackgroundColor: '#0A1317' },
-        horzLine: { color: '#CBD5E1', labelBackgroundColor: '#0A1317' },
+        vertLine: {
+          color: palette.crosshairLine,
+          labelBackgroundColor: palette.crosshairLabelBg,
+        },
+        horzLine: {
+          color: palette.crosshairLine,
+          labelBackgroundColor: palette.crosshairLabelBg,
+        },
       },
       rightPriceScale: {
-        borderColor: '#E2E8F0',
+        borderColor: palette.border,
         scaleMargins: { top: 0.1, bottom: 0.12 },
       },
       timeScale: {
-        borderColor: '#E2E8F0',
+        borderColor: palette.border,
         timeVisible: false,
         rightOffset: 6,
       },
     });
 
     const candleSeries = priceChart.addSeries(CandlestickSeries, {
-      upColor: '#31A24C',
-      downColor: '#DC2626',
+      upColor: palette.up,
+      downColor: palette.down,
       borderVisible: true,
-      wickUpColor: '#31A24C',
-      wickDownColor: '#DC2626',
+      wickUpColor: palette.up,
+      wickDownColor: palette.down,
     });
 
     candleSeries.setData(
       visibleBars.map((b) => {
-        const zColor = CDC_ZONES[b.cdcZone].solid;
+        const zColor = getZoneSolidColor(b.cdcZone, activeTheme);
         return {
           time: b.time as Time,
           open: b.open,
@@ -109,7 +162,7 @@ export function StockChart({
 
     if (showEma) {
       const ema12Series = priceChart.addSeries(LineSeries, {
-        color: '#0064E0',
+        color: palette.ema12,
         lineWidth: 2,
         priceLineVisible: false,
         lastValueVisible: true,
@@ -124,7 +177,7 @@ export function StockChart({
       );
 
       const ema26Series = priceChart.addSeries(LineSeries, {
-        color: '#F97316',
+        color: palette.ema26,
         lineWidth: 2,
         priceLineVisible: false,
         lastValueVisible: true,
@@ -142,7 +195,7 @@ export function StockChart({
     if (showStop && stopLossPrice > 0) {
       candleSeries.createPriceLine({
         price: Number(stopLossPrice.toFixed(2)),
-        color: '#DC2626',
+        color: palette.atrStop,
         lineWidth: 2,
         lineStyle: LineStyle.Dashed,
         axisLabelVisible: true,
@@ -156,7 +209,7 @@ export function StockChart({
         priceMarkers.push({
           time: b.time as Time,
           position: 'belowBar',
-          color: '#31A24C',
+          color: palette.up,
           shape: 'arrowUp',
           text: '1st Green',
         });
@@ -164,7 +217,7 @@ export function StockChart({
         priceMarkers.push({
           time: b.time as Time,
           position: 'aboveBar',
-          color: '#DC2626',
+          color: palette.down,
           shape: 'arrowDown',
           text: '1st Red',
         });
@@ -178,10 +231,10 @@ export function StockChart({
         position: d.type === 'regular_bear' ? 'aboveBar' : 'belowBar',
         color:
           d.type === 'regular_bull'
-            ? '#0064E0'
+            ? palette.bullMarker
             : d.type === 'hidden_bull'
-              ? '#EAB308'
-              : '#F97316',
+              ? palette.hiddenBullMarker
+              : palette.bearMarker,
         shape: 'circle',
         text:
           d.type === 'regular_bull'
@@ -201,22 +254,28 @@ export function StockChart({
       layout: commonLayout,
       grid: commonGrid,
       crosshair: {
-        vertLine: { color: '#CBD5E1', labelBackgroundColor: '#0A1317' },
-        horzLine: { color: '#CBD5E1', labelBackgroundColor: '#0A1317' },
+        vertLine: {
+          color: palette.crosshairLine,
+          labelBackgroundColor: palette.crosshairLabelBg,
+        },
+        horzLine: {
+          color: palette.crosshairLine,
+          labelBackgroundColor: palette.crosshairLabelBg,
+        },
       },
       rightPriceScale: {
-        borderColor: '#E2E8F0',
+        borderColor: palette.border,
         scaleMargins: { top: 0.14, bottom: 0.14 },
       },
       timeScale: {
-        borderColor: '#E2E8F0',
+        borderColor: palette.border,
         timeVisible: false,
         rightOffset: 6,
       },
     });
 
     const rsiSeries = rsiChart.addSeries(LineSeries, {
-      color: '#0064E0',
+      color: palette.rsiLine,
       lineWidth: 2,
       priceLineVisible: false,
       lastValueVisible: true,
@@ -231,9 +290,9 @@ export function StockChart({
     );
 
     for (const [level, style, color] of [
-      [70, LineStyle.Dashed, '#CBD5E1'],
-      [50, LineStyle.Dotted, '#94A3B8'],
-      [30, LineStyle.Dashed, '#CBD5E1'],
+      [70, LineStyle.Dashed, palette.rsi70_30],
+      [50, LineStyle.Dotted, palette.rsi50],
+      [30, LineStyle.Dashed, palette.rsi70_30],
     ] as const) {
       rsiSeries.createPriceLine({
         price: level,
@@ -254,10 +313,10 @@ export function StockChart({
         position: d.type === 'regular_bear' ? 'aboveBar' : 'belowBar',
         color:
           d.type === 'regular_bull'
-            ? '#0064E0'
+            ? palette.bullMarker
             : d.type === 'hidden_bull'
-              ? '#EAB308'
-              : '#F97316',
+              ? palette.hiddenBullMarker
+              : palette.bearMarker,
         shape: 'circle',
         text:
           d.type === 'regular_bull'
@@ -347,25 +406,33 @@ export function StockChart({
       priceChart.remove();
       rsiChart.remove();
     };
-  }, [visibleBars, firstVisibleTime, divergences, showEma, showStop, stopLossPrice]);
+  }, [
+    visibleBars,
+    firstVisibleTime,
+    divergences,
+    showEma,
+    showStop,
+    stopLossPrice,
+    activeTheme,
+  ]);
 
   return (
     <div className="card-primary space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h2 className="type-headline-md text-[#0A1317]">
+          <h2 className="type-headline-md text-[var(--color-ink)]">
             CDC ActionZone V3 &amp; Wilder&apos;s RSI(14)
           </h2>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EFF6FF] px-2.5 py-0.5 type-label-md text-[#1E40AF]">
-            <span className="h-2 w-2 rounded-full bg-[#0064E0]" />
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--zone-blue-tint)] px-2.5 py-0.5 type-label-md text-[var(--zone-blue-on-tint)]">
+            <span className="h-2 w-2 rounded-full bg-[var(--zone-blue-solid)]" />
             EMA 12: <span className="type-mono-sm">{formatPrice(stock.ema12, stock.currency)}</span>
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF7ED] px-2.5 py-0.5 type-label-md text-[#9A3412]">
-            <span className="h-2 w-2 rounded-full bg-[#F97316]" />
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--zone-orange-tint)] px-2.5 py-0.5 type-label-md text-[var(--zone-orange-on-tint)]">
+            <span className="h-2 w-2 rounded-full bg-[var(--zone-orange-solid)]" />
             EMA 26: <span className="type-mono-sm">{formatPrice(stock.ema26, stock.currency)}</span>
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FEF2F2] px-2.5 py-0.5 type-label-md text-[#991B1B]">
-            <span className="h-2 w-2 rounded-full bg-[#DC2626]" />
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--zone-red-tint)] px-2.5 py-0.5 type-label-md text-[var(--zone-red-on-tint)]">
+            <span className="h-2 w-2 rounded-full bg-[var(--zone-red-solid)]" />
             Stop: <span className="type-mono-sm">{formatPrice(stopLossPrice, stock.currency)}</span>
           </span>
         </div>
@@ -375,7 +442,9 @@ export function StockChart({
             type="button"
             onClick={() => setShowEma((v) => !v)}
             className={`rounded-full px-3 py-1 type-label-md cursor-pointer ui-transition ${
-              showEma ? 'bg-[#0064E0] text-[#FFFFFF]' : 'bg-[#F1F4F7] text-[#566065]'
+              showEma
+                ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                : 'bg-[var(--color-surface-subtle)] text-[var(--color-muted)] hover:text-[var(--color-ink)]'
             }`}
           >
             EMA 12/26
@@ -384,12 +453,14 @@ export function StockChart({
             type="button"
             onClick={() => setShowStop((v) => !v)}
             className={`rounded-full px-3 py-1 type-label-md cursor-pointer ui-transition ${
-              showStop ? 'bg-[#0064E0] text-[#FFFFFF]' : 'bg-[#F1F4F7] text-[#566065]'
+              showStop
+                ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                : 'bg-[var(--color-surface-subtle)] text-[var(--color-muted)] hover:text-[var(--color-ink)]'
             }`}
           >
             ATR Stop
           </button>
-          <div className="inline-flex rounded-full bg-[#F1F4F7] p-0.5">
+          <div className="inline-flex rounded-full bg-[var(--color-surface-subtle)] p-0.5">
             {([60, 120, 240] as const).map((r) => (
               <button
                 key={r}
@@ -397,8 +468,8 @@ export function StockChart({
                 onClick={() => setRangeBars(r)}
                 className={`rounded-full px-3 py-1 type-mono-sm cursor-pointer ui-transition ${
                   rangeBars === r
-                    ? 'bg-[#0064E0] text-[#FFFFFF]'
-                    : 'text-[#566065] hover:text-[#0A1317]'
+                    ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                    : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
                 }`}
               >
                 {r}D
@@ -408,25 +479,25 @@ export function StockChart({
         </div>
       </div>
 
-      <div className="rounded-[20px] border border-[#E2E8F0] overflow-hidden bg-[#FFFFFF]">
+      <div className="rounded-[20px] border border-[var(--color-hairline)] overflow-hidden bg-[var(--color-surface)]">
         <div ref={priceContainerRef} className="w-full" />
       </div>
 
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="type-label-lg text-[#0A1317]">
+            <span className="type-label-lg text-[var(--color-ink)]">
               Wilder&apos;s RMA RSI(14) — Non-Repainting (lbL={lbL}, lbR={lbR})
             </span>
-            <span className="rounded-full bg-[#F1F4F7] px-2.5 py-0.5 type-mono-sm text-[#0A1317]">
+            <span className="rounded-full bg-[var(--color-surface-subtle)] px-2.5 py-0.5 type-mono-sm text-[var(--color-ink)]">
               {formatNumber(stock.rsi14, 2)}
             </span>
           </div>
-          <span className="type-mono-sm text-[#566065]">
+          <span className="type-mono-sm text-[var(--color-muted)]">
             Wilder ATR(14): {formatNumber(stock.atr14, 2)} · {bars.length}-Bar Preheat
           </span>
         </div>
-        <div className="rounded-[20px] border border-[#E2E8F0] overflow-hidden bg-[#FFFFFF]">
+        <div className="rounded-[20px] border border-[var(--color-hairline)] overflow-hidden bg-[var(--color-surface)]">
           <div ref={rsiContainerRef} className="w-full" />
         </div>
       </div>

@@ -1,5 +1,9 @@
 import type { CorporateActionGuard, CorporateActionItem, MarketCode } from './types';
 
+export const CRYPTO_TICK_SIZE = 1e-8;
+export const US_QTY_STEP = 0.000001; // 6 decimal places (Dime! fractional)
+export const CRYPTO_QTY_STEP = 0.00000001; // 8 decimal places
+
 /**
  * ตาราง Tick Size ใหม่ ตลท. (SET) มีผล 16 พฤศจิกายน 2569 (16 Nov 2026):
  * - < 2.00:          0.01
@@ -12,6 +16,7 @@ import type { CorporateActionGuard, CorporateActionItem, MarketCode } from './ty
  * - 200 – < 400:     1.00
  * - >= 400:          2.00
  * US Equities:       0.01
+ * CRYPTO:            0.00000001 (NUMERIC(18, 8), minimum floor 1e-8)
  */
 export function getSetTickSize2026(price: number): number {
   if (price < 2.0) return 0.01;
@@ -26,16 +31,24 @@ export function getSetTickSize2026(price: number): number {
 }
 
 export function getTickSize(price: number, market: MarketCode): number {
+  if (market === 'CRYPTO') return CRYPTO_TICK_SIZE;
   if (market === 'US') return 0.01;
   return getSetTickSize2026(price);
 }
 
 /**
  * Strictly floor a price (e.g., Stop Loss) to the nearest valid market tick.
- * Exact parity with `engine/market_rules.py` using integer scaling (x10,000)
- * to avoid IEEE-754 float division drift (e.g., 2.26 / 0.02).
+ * Exact parity with `engine/market_rules.py`:
+ * - CRYPTO uses 1e-8 scaling (never clamped to 0.01).
+ * - SET/US use integer scaling (x10,000) to avoid IEEE-754 float drift.
  */
 export function floorToValidTick(price: number, market: MarketCode): number {
+  if (market === 'CRYPTO') {
+    if (!Number.isFinite(price) || price <= 0) return CRYPTO_TICK_SIZE;
+    const scaled = Math.floor(Number((price * 1e8).toPrecision(15)));
+    return Math.max(CRYPTO_TICK_SIZE, Number((scaled / 1e8).toFixed(8)));
+  }
+
   if (!Number.isFinite(price) || price <= 0) return 0.01;
   const tick = getTickSize(price, market);
   const scale = 10_000;
@@ -45,15 +58,29 @@ export function floorToValidTick(price: number, market: MarketCode): number {
   return Math.max(0.01, Number((floored / scale).toFixed(2)));
 }
 
+export function getQtyStep(rawPrice: number, market: MarketCode): number {
+  if (market === 'CRYPTO') return CRYPTO_QTY_STEP;
+  if (market === 'US') return US_QTY_STEP;
+  return rawPrice >= 500.0 ? 50 : 100;
+}
+
 /**
- * Board Lot Size:
- * - SET < 500 THB  -> 100 shares
- * - SET >= 500 THB -> 50 shares
- * - US             -> 1 share
+ * Board Lot / qty_step:
+ * - SET < 500 THB  -> 100 shares (dynamic)
+ * - SET >= 500 THB -> 50 shares (dynamic)
+ * - US             -> 0.000001 (fractional)
+ * - CRYPTO         -> 0.00000001
  */
 export function getBoardLotSize(rawPrice: number, market: MarketCode): number {
-  if (market === 'US') return 1;
-  return rawPrice >= 500.0 ? 50 : 100;
+  return getQtyStep(rawPrice, market);
+}
+
+export function floorToQtyStep(rawQty: number, step: number): number {
+  if (!Number.isFinite(rawQty) || rawQty <= 0 || !Number.isFinite(step) || step <= 0) {
+    return 0;
+  }
+  const units = Math.floor(Number((rawQty / step).toPrecision(15)));
+  return Number((units * step).toFixed(8));
 }
 
 export function floorToBoardLot(
@@ -61,11 +88,21 @@ export function floorToBoardLot(
   rawPrice: number,
   market: MarketCode,
   enforceSetLot = true,
+  qtyStep?: number,
 ): number {
-  const safeShares = Math.max(0, Math.floor(rawShares));
-  if (market === 'US' || !enforceSetLot) return safeShares;
-  const lot = getBoardLotSize(rawPrice, market);
-  return Math.floor(safeShares / lot) * lot;
+  if (market === 'SET') {
+    if (!Number.isFinite(rawShares) || rawShares <= 0) return 0;
+    const safeShares = Math.floor(rawShares);
+    if (!enforceSetLot) return safeShares;
+    const lot = rawPrice >= 500.0 ? 50 : 100;
+    return Math.floor(safeShares / lot) * lot;
+  }
+
+  const resolvedStep =
+    qtyStep !== undefined && Number.isFinite(qtyStep) && qtyStep > 0
+      ? qtyStep
+      : getQtyStep(rawPrice, market);
+  return floorToQtyStep(rawShares, resolvedStep);
 }
 
 export interface PositionSizingInput {
@@ -74,10 +111,11 @@ export interface PositionSizingInput {
   portfolioCapital: number;
   riskPerTradePct: number;
   maxPositionPct: number;
-  commissionPct: number; // One-way commission % (SET adds 7% VAT automatically)
+  commissionPct: number; // Net one-way commission % (per-side, parity with Python engine)
   market: MarketCode;
   enforceSetLot: boolean;
   scaleInBlocked: boolean;
+  qtyStep?: number;
 }
 
 export interface PositionSizingOutput {
@@ -107,20 +145,29 @@ export interface PositionSizingOutput {
 }
 
 /**
- * Full client-side ATR Position Sizing Calculator with exact parity to `engine/market_rules.py`,
- * plus round-trip commission & SET 7% VAT fee accounting.
+ * Full client-side ATR Position Sizing Calculator with parity to `engine/market_rules.py`,
+ * plus round-trip net one-way commission accounting.
  */
 export function calculatePositionSizeWithFees(
   input: PositionSizingInput,
 ): PositionSizingOutput {
-  const entry = Math.max(0.01, input.entryPrice);
+  const isCrypto = input.market === 'CRYPTO';
+  const floorMin = isCrypto ? CRYPTO_TICK_SIZE : 0.01;
+  const priceDecimals = isCrypto ? 8 : 2;
+  const riskDecimals = isCrypto ? 8 : 4;
+
+  const entry = Math.max(floorMin, input.entryPrice);
   const stop = floorToValidTick(input.stopLossPrice, input.market);
   const entryTick = getTickSize(entry, input.market);
   const stopTick = getTickSize(stop, input.market);
-  const boardLot = getBoardLotSize(entry, input.market);
+  const boardLot =
+    input.market !== 'SET' && input.qtyStep !== undefined && input.qtyStep > 0
+      ? input.qtyStep
+      : getBoardLotSize(entry, input.market);
 
   const riskPerShare = entry - stop;
   const isValid =
+    Number.isFinite(riskPerShare) &&
     riskPerShare > 0 &&
     input.portfolioCapital > 0 &&
     input.riskPerTradePct > 0 &&
@@ -130,14 +177,13 @@ export function calculatePositionSizeWithFees(
     (input.portfolioCapital * input.riskPerTradePct) / 100,
   );
 
-  // One-way effective fee rate: SET adds 7% VAT on broker commission
-  const vatMult = input.market === 'SET' ? 1.07 : 1.0;
-  const oneWayFeeRate = (Math.max(0, input.commissionPct) / 100) * vatMult;
+  // `*_commission_pct` in user_settings is already net 1-way (per-side)
+  const oneWayFeeRate = Math.max(0, input.commissionPct) / 100;
   const roundTripFeePerShareAtStop = (entry + stop) * oneWayFeeRate;
 
   if (!isValid || input.scaleInBlocked) {
     return {
-      entryPrice: Number(entry.toFixed(2)),
+      entryPrice: Number(entry.toFixed(priceDecimals)),
       stopLoss: stop,
       entryTick,
       stopTick,
@@ -152,10 +198,10 @@ export function calculatePositionSizeWithFees(
       portfolioWeightPct: 0,
       cappedByMaxPosition: false,
       stopDistancePct: entry > 0 ? Number((((entry - stop) / entry) * 100).toFixed(2)) : 0,
-      riskPerShare: Number(Math.max(0, riskPerShare).toFixed(4)),
-      breakEvenPrice: Number((entry * (1 + oneWayFeeRate * 2)).toFixed(2)),
-      target2R: Number((entry + Math.max(0, riskPerShare) * 2).toFixed(2)),
-      target3R: Number((entry + Math.max(0, riskPerShare) * 3).toFixed(2)),
+      riskPerShare: Number(Math.max(0, riskPerShare).toFixed(riskDecimals)),
+      breakEvenPrice: Number((entry * (1 + oneWayFeeRate * 2)).toFixed(priceDecimals)),
+      target2R: Number((entry + Math.max(0, riskPerShare) * 2).toFixed(priceDecimals)),
+      target3R: Number((entry + Math.max(0, riskPerShare) * 3).toFixed(priceDecimals)),
       netProfit2R: 0,
       netProfit3R: 0,
       isValid,
@@ -163,7 +209,7 @@ export function calculatePositionSizeWithFees(
     };
   }
 
-  // Account for round-trip fee per share when sizing risk so net loss never exceeds 1R budget
+  // Account for round-trip fee per unit when sizing risk so net loss never exceeds 1R budget
   const effectiveRiskPerShare = riskPerShare + roundTripFeePerShareAtStop;
   const sharesByRisk = maxRiskBudget / effectiveRiskPerShare;
   const maxPosBudget =
@@ -176,6 +222,7 @@ export function calculatePositionSizeWithFees(
     entry,
     input.market,
     input.enforceSetLot,
+    input.qtyStep,
   );
 
   const positionValue = shares * entry;
@@ -189,7 +236,7 @@ export function calculatePositionSizeWithFees(
   const feeAt3R = shares * (entry + target3R) * oneWayFeeRate;
 
   return {
-    entryPrice: Number(entry.toFixed(2)),
+    entryPrice: Number(entry.toFixed(priceDecimals)),
     stopLoss: stop,
     entryTick,
     stopTick,
@@ -204,10 +251,10 @@ export function calculatePositionSizeWithFees(
     portfolioWeightPct: Number(((positionValue / input.portfolioCapital) * 100).toFixed(2)),
     cappedByMaxPosition,
     stopDistancePct: Number((((entry - stop) / entry) * 100).toFixed(2)),
-    riskPerShare: Number(riskPerShare.toFixed(4)),
-    breakEvenPrice: Number((entry * (1 + oneWayFeeRate * 2)).toFixed(2)),
-    target2R: Number(target2R.toFixed(2)),
-    target3R: Number(target3R.toFixed(2)),
+    riskPerShare: Number(riskPerShare.toFixed(riskDecimals)),
+    breakEvenPrice: Number((entry * (1 + oneWayFeeRate * 2)).toFixed(priceDecimals)),
+    target2R: Number(target2R.toFixed(priceDecimals)),
+    target3R: Number(target3R.toFixed(priceDecimals)),
     netProfit2R: Number((shares * (target2R - entry) - feeAt2R).toFixed(2)),
     netProfit3R: Number((shares * (target3R - entry) - feeAt3R).toFixed(2)),
     isValid: true,

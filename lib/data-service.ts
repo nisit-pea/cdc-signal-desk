@@ -8,6 +8,9 @@ import {
   updateFallbackSettings,
 } from './fallback-data';
 import {
+  CRYPTO_QTY_STEP,
+  CRYPTO_TICK_SIZE,
+  US_QTY_STEP,
   evaluateCorporateActionGuard,
   floorToValidTick,
   getBoardLotSize,
@@ -17,15 +20,20 @@ import type {
   ActiveSignal,
   CDCZone,
   CorporateActionItem,
+  CorporateActionSource,
   DashboardPayload,
+  GateStatus,
   MarketCode,
   MarketIndexSummary,
+  RegimeLabel,
   RegimeState,
+  SignalDirection,
   SignalLogRow,
   StockDeepDivePayload,
   UserSettings,
   WatchlistItemState,
   WatchlistMarket,
+  WeeklySubstage,
 } from './types';
 import { CDC_ZONE_ORDER, DEFAULT_USER_SETTINGS } from './zones';
 
@@ -33,6 +41,12 @@ function toIsoDate(val: unknown): string {
   if (val instanceof Date) return val.toISOString().slice(0, 10);
   if (typeof val === 'string') return val.slice(0, 10);
   return new Date().toISOString().slice(0, 10);
+}
+
+function toNullableNumber(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
 }
 
 export async function getSettings(): Promise<{
@@ -61,6 +75,13 @@ export async function getSettings(): Promise<{
     us_commission_pct: string;
     round_set_lot: boolean;
     updated_at: Date;
+    crypto_capital_usd?: string | null;
+    crypto_commission_pct?: string | null;
+    set_dividend_wht_pct?: string | null;
+    us_dividend_wht_pct?: string | null;
+    slippage_bps_set?: number | null;
+    slippage_bps_us?: number | null;
+    slippage_bps_crypto?: number | null;
   }>('SELECT * FROM user_settings WHERE id = 1 LIMIT 1');
 
   if (res.rows.length > 0) {
@@ -77,19 +98,41 @@ export async function getSettings(): Promise<{
         atrCautionMultiplier: Number(r.atr_caution_multiplier ?? 1.5),
         corpActionGuardEnabled: Boolean(r.corp_action_guard_enabled ?? true),
         setCapitalThb: Number(r.set_capital_thb ?? DEFAULT_USER_SETTINGS.setCapitalThb),
-        usCapitalUsd: Number(r.us_capital_usd ?? DEFAULT_USER_SETTINGS.usCapitalUsd),
+        usCapitalUsd: Number(r.us_capital_usd ?? 10000),
         usdThbRate: Number(r.usd_thb_rate ?? DEFAULT_USER_SETTINGS.usdThbRate),
         riskPerTradePct: Number(r.risk_per_trade_pct ?? DEFAULT_USER_SETTINGS.riskPerTradePct),
         maxPositionPct: Number(r.max_position_pct ?? DEFAULT_USER_SETTINGS.maxPositionPct),
-        setCommissionPct: Number(r.set_commission_pct ?? DEFAULT_USER_SETTINGS.setCommissionPct),
-        usCommissionPct: Number(r.us_commission_pct ?? DEFAULT_USER_SETTINGS.usCommissionPct),
+        setCommissionPct: Number(r.set_commission_pct ?? 0.075),
+        usCommissionPct: Number(r.us_commission_pct ?? 0.15),
         roundSetLot: Boolean(r.round_set_lot ?? true),
         updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
+        cryptoCapitalUsd: Number(r.crypto_capital_usd ?? 10000),
+        cryptoCommissionPct: Number(r.crypto_commission_pct ?? 0.25),
+        setDividendWhtPct: Number(r.set_dividend_wht_pct ?? 10),
+        usDividendWhtPct: Number(r.us_dividend_wht_pct ?? 15),
+        slippageBpsSet: Number(r.slippage_bps_set ?? 5),
+        slippageBpsUs: Number(r.slippage_bps_us ?? 5),
+        slippageBpsCrypto: Number(r.slippage_bps_crypto ?? 10),
       },
     };
   }
 
-  return { source: 'postgres', settings: DEFAULT_USER_SETTINGS };
+  return {
+    source: 'postgres',
+    settings: {
+      ...DEFAULT_USER_SETTINGS,
+      usCapitalUsd: 10000,
+      setCommissionPct: 0.075,
+      usCommissionPct: 0.15,
+      cryptoCapitalUsd: 10000,
+      cryptoCommissionPct: 0.25,
+      setDividendWhtPct: 10,
+      usDividendWhtPct: 15,
+      slippageBpsSet: 5,
+      slippageBpsUs: 5,
+      slippageBpsCrypto: 10,
+    },
+  };
 }
 
 export async function saveSettings(
@@ -115,9 +158,12 @@ export async function saveSettings(
       use_rsi_zone_filter, atr_stop_multiplier, atr_caution_multiplier,
       corp_action_guard_enabled, set_capital_thb, us_capital_usd, usd_thb_rate,
       risk_per_trade_pct, max_position_pct, set_commission_pct, us_commission_pct,
-      round_set_lot, updated_at
+      round_set_lot, crypto_capital_usd, crypto_commission_pct,
+      set_dividend_wht_pct, us_dividend_wht_pct,
+      slippage_bps_set, slippage_bps_us, slippage_bps_crypto, updated_at
     ) VALUES (
-      1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW()
+      1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+      $17, $18, $19, $20, $21, $22, $23, NOW()
     )
     ON CONFLICT (id) DO UPDATE SET
       buy_trigger_mode = EXCLUDED.buy_trigger_mode,
@@ -136,6 +182,13 @@ export async function saveSettings(
       set_commission_pct = EXCLUDED.set_commission_pct,
       us_commission_pct = EXCLUDED.us_commission_pct,
       round_set_lot = EXCLUDED.round_set_lot,
+      crypto_capital_usd = EXCLUDED.crypto_capital_usd,
+      crypto_commission_pct = EXCLUDED.crypto_commission_pct,
+      set_dividend_wht_pct = EXCLUDED.set_dividend_wht_pct,
+      us_dividend_wht_pct = EXCLUDED.us_dividend_wht_pct,
+      slippage_bps_set = EXCLUDED.slippage_bps_set,
+      slippage_bps_us = EXCLUDED.slippage_bps_us,
+      slippage_bps_crypto = EXCLUDED.slippage_bps_crypto,
       updated_at = NOW()
     `,
     [
@@ -155,6 +208,13 @@ export async function saveSettings(
       next.setCommissionPct,
       next.usCommissionPct,
       next.roundSetLot,
+      next.cryptoCapitalUsd ?? 10000,
+      next.cryptoCommissionPct ?? 0.25,
+      next.setDividendWhtPct ?? 10,
+      next.usDividendWhtPct ?? 15,
+      next.slippageBpsSet ?? 5,
+      next.slippageBpsUs ?? 5,
+      next.slippageBpsCrypto ?? 10,
     ],
   );
 
@@ -203,6 +263,8 @@ export async function getWatchlistStates(): Promise<{
     market: WatchlistMarket;
     sector: string;
     currency: 'THB' | 'USD';
+    is_tradable: boolean | null;
+    qty_step: string | null;
     last_trade_date: Date | string | null;
     last_raw_close: string | null;
     pct_change: string | null;
@@ -218,13 +280,35 @@ export async function getWatchlistStates(): Promise<{
     hidden_bull_detected: boolean | null;
     bear_div_caution: boolean | null;
     active_signal: ActiveSignal | null;
+    chop14: string | null;
+    er20: string | null;
+    is_squeeze: boolean | null;
+    regime_label: RegimeLabel | null;
+    weekly_bar_date: Date | string | null;
+    weekly_stage: number | null;
+    weekly_substage: WeeklySubstage | null;
+    ema30_w: string | null;
+    ema30_slope_pct: string | null;
+    dist_from_ma30_pct: string | null;
+    s3_support_floor: string | null;
+    intraweek_floor_breach: boolean | null;
+    vol_ratio_w: string | null;
+    stage_size_mult_long: string | null;
+    stage_size_mult_short_study: string | null;
+    gate_status: GateStatus | null;
   }>(
     `
     SELECT w.symbol, w.name, w.thai_name, w.market, w.sector, w.currency,
+           w.is_tradable, w.qty_step,
            s.last_trade_date, s.last_raw_close, s.pct_change, s.ema12, s.ema26,
            s.cdc_zone, s.regime_state, s.rsi14, s.atr14, s.bull_div_memory,
            s.pivot_low_price, s.memory_bars_remaining, s.hidden_bull_detected,
-           s.bear_div_caution, s.active_signal
+           s.bear_div_caution, s.active_signal,
+           s.chop14, s.er20, s.is_squeeze, s.regime_label,
+           s.weekly_bar_date, s.weekly_stage, s.weekly_substage,
+           s.ema30_w, s.ema30_slope_pct, s.dist_from_ma30_pct,
+           s.s3_support_floor, s.intraweek_floor_breach, s.vol_ratio_w,
+           s.stage_size_mult_long, s.stage_size_mult_short_study, s.gate_status
     FROM watchlist_symbols w
     LEFT JOIN indicator_states s ON s.symbol = w.symbol
     WHERE w.is_active = TRUE
@@ -239,7 +323,10 @@ export async function getWatchlistStates(): Promise<{
     detail: string;
     raw_drop_amount: string | null;
     split_factor: string | null;
-  }>('SELECT symbol, ex_date, action_type, detail, raw_drop_amount, split_factor FROM corporate_actions');
+    source: CorporateActionSource | null;
+  }>(
+    'SELECT symbol, ex_date, action_type, detail, raw_drop_amount, split_factor, source FROM corporate_actions',
+  );
 
   const caMap = new Map<string, CorporateActionItem[]>();
   for (const r of caRes.rows) {
@@ -249,8 +336,9 @@ export async function getWatchlistStates(): Promise<{
       exDate: toIsoDate(r.ex_date),
       actionType: r.action_type,
       detail: r.detail,
-      rawDropAmount: r.raw_drop_amount ? Number(r.raw_drop_amount) : null,
-      splitFactor: r.split_factor ? Number(r.split_factor) : null,
+      rawDropAmount: toNullableNumber(r.raw_drop_amount),
+      splitFactor: toNullableNumber(r.split_factor),
+      source: r.source ?? 'YFINANCE',
     });
     caMap.set(r.symbol, list);
   }
@@ -283,24 +371,33 @@ export async function getWatchlistStates(): Promise<{
       continue;
     }
 
-    const mkt: MarketCode = r.market === 'SET' ? 'SET' : 'US';
+    const mkt: MarketCode =
+      r.market === 'SET' ? 'SET' : r.market === 'CRYPTO' ? 'CRYPTO' : 'US';
+    const minFloor = mkt === 'CRYPTO' ? CRYPTO_TICK_SIZE : 0.01;
     const bearDivCaution = Boolean(r.bear_div_caution);
     const mult = bearDivCaution
       ? settings.atrCautionMultiplier
       : settings.atrStopMultiplier;
     const stop =
       isSynced && rawClose > 0
-        ? floorToValidTick(Math.max(0.01, rawClose - atr14 * mult), mkt)
+        ? floorToValidTick(Math.max(minFloor, rawClose - atr14 * mult), mkt)
         : 0;
     const safePriceForRules = rawClose > 0 ? rawClose : 1;
+    const dbQtyStep = toNullableNumber(r.qty_step);
+    const resolvedQtyStep =
+      mkt !== 'SET' && dbQtyStep !== null && dbQtyStep > 0
+        ? dbQtyStep
+        : getBoardLotSize(safePriceForRules, mkt);
 
     items.push({
       symbol: r.symbol,
       name: r.name || r.symbol,
       thaiName: r.thai_name || r.name || r.symbol,
       market: r.market,
-      sector: r.sector || 'General',
+      sector: r.sector || (mkt === 'CRYPTO' ? 'Crypto' : 'General'),
       currency: r.currency || (mkt === 'SET' ? 'THB' : 'USD'),
+      isTradable: r.is_tradable ?? true,
+      qtyStep: resolvedQtyStep,
       lastTradeDate: lastDate,
       lastRawClose: rawClose,
       pctChange: Number(r.pct_change ?? 0),
@@ -311,19 +408,35 @@ export async function getWatchlistStates(): Promise<{
       rsi14: Number(r.rsi14 ?? 50),
       atr14,
       bullDivMemory: Boolean(r.bull_div_memory),
-      pivotLowPrice: r.pivot_low_price !== null ? Number(r.pivot_low_price) : null,
+      pivotLowPrice: toNullableNumber(r.pivot_low_price),
       memoryBarsRemaining: Number(r.memory_bars_remaining ?? 0),
       hiddenBullDetected: Boolean(r.hidden_bull_detected),
       bearDivCaution,
       activeSignal: r.active_signal ?? 'NEUTRAL',
       suggestedStopLoss: stop,
       effectiveTickSize: getTickSize(safePriceForRules, mkt),
-      boardLotSize: getBoardLotSize(safePriceForRules, mkt),
+      boardLotSize: resolvedQtyStep,
       corporateActionGuard: evaluateCorporateActionGuard(
         lastDate,
-        caMap.get(r.symbol),
-        settings.corpActionGuardEnabled,
+        mkt === 'CRYPTO' ? undefined : caMap.get(r.symbol),
+        settings.corpActionGuardEnabled && mkt !== 'CRYPTO',
       ),
+      chop14: toNullableNumber(r.chop14),
+      er20: toNullableNumber(r.er20),
+      isSqueeze: r.is_squeeze ?? null,
+      regimeLabel: r.regime_label ?? null,
+      weeklyBarDate: r.weekly_bar_date ? toIsoDate(r.weekly_bar_date) : null,
+      weeklyStage: r.weekly_stage ?? null,
+      weeklySubstage: r.weekly_substage ?? null,
+      ema30W: toNullableNumber(r.ema30_w),
+      ema30SlopePct: toNullableNumber(r.ema30_slope_pct),
+      distFromMa30Pct: toNullableNumber(r.dist_from_ma30_pct),
+      s3SupportFloor: toNullableNumber(r.s3_support_floor),
+      intraweekFloorBreach: Boolean(r.intraweek_floor_breach ?? false),
+      volRatioW: toNullableNumber(r.vol_ratio_w),
+      stageSizeMultLong: toNullableNumber(r.stage_size_mult_long),
+      stageSizeMultShortStudy: toNullableNumber(r.stage_size_mult_short_study),
+      gateStatus: r.gate_status ?? null,
     });
   }
 
@@ -439,6 +552,7 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
     const meta = items.find((s) => s.symbol === symbol);
     if (!meta) return null;
 
+    // Fetch the LATEST 400 bars from 5-year history, then re-sort ascending for charting
     const ohlcvRes = await dbQueryStrict<{
       trade_date: Date | string;
       raw_open: string;
@@ -450,10 +564,14 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
     }>(
       `
       SELECT trade_date, raw_open, raw_high, raw_low, raw_close, adj_close, volume
-      FROM daily_ohlcv
-      WHERE symbol = $1
+      FROM (
+        SELECT trade_date, raw_open, raw_high, raw_low, raw_close, adj_close, volume
+        FROM daily_ohlcv
+        WHERE symbol = $1
+        ORDER BY trade_date DESC
+        LIMIT 400
+      ) sub
       ORDER BY trade_date ASC
-      LIMIT 400
       `,
       [symbol],
     );
@@ -516,13 +634,25 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
       rsi14: string;
       atr14: string;
       notes: string;
+      direction: SignalDirection | null;
+      is_executable: boolean | null;
+      block_reason: string | null;
+      weekly_stage: number | null;
+      weekly_substage: WeeklySubstage | null;
+      stage_size_mult: string | null;
+      regime_label: RegimeLabel | null;
+      chop14: string | null;
+      er20: string | null;
     }>(
       `
       SELECT id, symbol, trade_date, signal_type, cdc_zone,
-             trigger_price, suggested_stop_loss, rsi14, atr14, notes
+             trigger_price, suggested_stop_loss, rsi14, atr14, notes,
+             direction, is_executable, block_reason,
+             weekly_stage, weekly_substage, stage_size_mult,
+             regime_label, chop14, er20
       FROM signals_log
       WHERE symbol = $1
-      ORDER BY trade_date DESC
+      ORDER BY trade_date DESC, id DESC
       LIMIT 15
       `,
       [symbol],
@@ -539,10 +669,19 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
           signalType: r.signal_type,
           cdcZone: r.cdc_zone,
           triggerPrice: Number(r.trigger_price),
-          suggestedStopLoss: r.suggested_stop_loss ? Number(r.suggested_stop_loss) : null,
+          suggestedStopLoss: toNullableNumber(r.suggested_stop_loss),
           rsi14: Number(r.rsi14),
           atr14: Number(r.atr14),
           notes: r.notes,
+          direction: r.direction ?? null,
+          isExecutable: Boolean(r.is_executable ?? false),
+          blockReason: r.block_reason ?? null,
+          weeklyStage: r.weekly_stage ?? null,
+          weeklySubstage: r.weekly_substage ?? null,
+          stageSizeMult: toNullableNumber(r.stage_size_mult),
+          regimeLabel: r.regime_label ?? null,
+          chop14: toNullableNumber(r.chop14),
+          er20: toNullableNumber(r.er20),
         }))
         : bundle.signalsLog.slice(-15).reverse();
 
@@ -609,12 +748,24 @@ export async function getSignalsHistory(): Promise<{
     rsi14: string;
     atr14: string;
     notes: string;
+    direction: SignalDirection | null;
+    is_executable: boolean | null;
+    block_reason: string | null;
+    weekly_stage: number | null;
+    weekly_substage: WeeklySubstage | null;
+    stage_size_mult: string | null;
+    regime_label: RegimeLabel | null;
+    chop14: string | null;
+    er20: string | null;
   }>(
     `
     SELECT l.id, l.symbol, COALESCE(w.market, 'SET') AS market,
            COALESCE(w.currency, 'THB') AS currency,
            l.trade_date, l.signal_type, l.cdc_zone, l.trigger_price,
-           l.suggested_stop_loss, l.rsi14, l.atr14, l.notes
+           l.suggested_stop_loss, l.rsi14, l.atr14, l.notes,
+           l.direction, l.is_executable, l.block_reason,
+           l.weekly_stage, l.weekly_substage, l.stage_size_mult,
+           l.regime_label, l.chop14, l.er20
     FROM signals_log l
     LEFT JOIN watchlist_symbols w ON w.symbol = l.symbol
     ORDER BY l.trade_date DESC, l.id DESC
@@ -633,10 +784,19 @@ export async function getSignalsHistory(): Promise<{
       signalType: r.signal_type,
       cdcZone: r.cdc_zone,
       triggerPrice: Number(r.trigger_price),
-      suggestedStopLoss: r.suggested_stop_loss ? Number(r.suggested_stop_loss) : null,
+      suggestedStopLoss: toNullableNumber(r.suggested_stop_loss),
       rsi14: Number(r.rsi14),
       atr14: Number(r.atr14),
       notes: r.notes,
+      direction: r.direction ?? null,
+      isExecutable: Boolean(r.is_executable ?? false),
+      blockReason: r.block_reason ?? null,
+      weeklyStage: r.weekly_stage ?? null,
+      weeklySubstage: r.weekly_substage ?? null,
+      stageSizeMult: toNullableNumber(r.stage_size_mult),
+      regimeLabel: r.regime_label ?? null,
+      chop14: toNullableNumber(r.chop14),
+      er20: toNullableNumber(r.er20),
     })),
   };
 }
@@ -653,7 +813,14 @@ export async function addWatchlistSymbol(input: {
   const currency = input.market === 'SET' ? 'THB' : 'USD';
   const name = input.name?.trim() || clean;
   const thaiName = input.thaiName?.trim() || name;
-  const sector = input.sector?.trim() || 'Watchlist';
+  const sector =
+    input.sector?.trim() || (input.market === 'CRYPTO' ? 'Crypto' : 'Watchlist');
+  const qtyStep =
+    input.market === 'CRYPTO'
+      ? CRYPTO_QTY_STEP
+      : input.market === 'US'
+        ? US_QTY_STEP
+        : 1;
 
   if (!hasDatabaseUrl()) {
     addFallbackSymbol({
@@ -668,17 +835,21 @@ export async function addWatchlistSymbol(input: {
 
   await dbQueryStrict(
     `
-    INSERT INTO watchlist_symbols (symbol, name, thai_name, market, sector, currency, is_active)
-    VALUES ($1, $2, $3, $4, $5, $6, TRUE)
+    INSERT INTO watchlist_symbols (
+      symbol, name, thai_name, market, sector, currency, is_active, is_tradable, qty_step
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, TRUE, TRUE, $7)
     ON CONFLICT (symbol) DO UPDATE SET
       name = EXCLUDED.name,
       thai_name = EXCLUDED.thai_name,
       market = EXCLUDED.market,
       sector = EXCLUDED.sector,
       currency = EXCLUDED.currency,
-      is_active = TRUE
+      is_active = TRUE,
+      is_tradable = TRUE,
+      qty_step = EXCLUDED.qty_step
     `,
-    [clean, name, thaiName, input.market, sector, currency],
+    [clean, name, thaiName, input.market, sector, currency, qtyStep],
   );
 
   return { source: 'postgres', symbol: clean };

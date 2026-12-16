@@ -10,8 +10,14 @@ import {
   ZoneBadge,
 } from '@/components/Badges';
 import { formatNumber, formatPrice, formatSignedPct } from '@/lib/format';
-import type { CDCZone, MarketCode, WatchlistItemState } from '@/lib/types';
-import { CDC_ZONE_ORDER, CDC_ZONES } from '@/lib/zones';
+import type { CDCZone, MarketCode, WatchlistItemState, WatchlistMarket } from '@/lib/types';
+import {
+  CDC_ZONE_ORDER,
+  CDC_ZONES,
+  GATE_STATUS_META,
+  REGIME_LABELS,
+  getStageBadgeMeta,
+} from '@/lib/zones';
 
 const STATE_CHIPS = [
   { value: 'ALL', label: 'ทุกสถานะ' },
@@ -24,6 +30,48 @@ const STATE_CHIPS = [
 ];
 
 type SortKey = 'symbol' | 'lastRawClose' | 'pctChange' | 'cdcZone' | 'rsi14' | 'atr14';
+
+function formatAssetPrice(value: number, currency: 'THB' | 'USD', market: WatchlistMarket): string {
+  if (market !== 'CRYPTO') return formatPrice(value, currency);
+  if (!Number.isFinite(value) || value === 0) return '$0.00';
+  const maxDigits = value >= 100 ? 2 : value >= 1 ? 4 : 8;
+  return `$${value.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: maxDigits,
+  })}`;
+}
+
+function formatAssetNumber(value: number, market: WatchlistMarket): string {
+  if (market !== 'CRYPTO') return formatNumber(value, 2);
+  if (!Number.isFinite(value) || value === 0) return '0.00';
+  const maxDigits = value >= 100 ? 2 : value >= 1 ? 4 : 8;
+  return value.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: maxDigits,
+  });
+}
+
+function TonePill({
+  label,
+  title,
+  cssTint,
+  cssOnTint,
+}: {
+  label: string;
+  title?: string;
+  cssTint: string;
+  cssOnTint: string;
+}) {
+  return (
+    <span
+      title={title}
+      className="inline-flex items-center rounded-full px-2.5 py-0.5 type-mono-sm whitespace-nowrap"
+      style={{ backgroundColor: cssTint, color: cssOnTint }}
+    >
+      {label}
+    </span>
+  );
+}
 
 export function WatchlistClient({
   initialItems,
@@ -44,7 +92,7 @@ export function WatchlistClient({
   const [sortKey, setSortKey] = useState<SortKey>('cdcZone');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
-  // Add Stock Modal state
+  // Add Symbol Modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [newSymbol, setNewSymbol] = useState('');
   const [newMarket, setNewMarket] = useState<MarketCode>('SET');
@@ -126,7 +174,7 @@ export function WatchlistClient({
     e.preventDefault();
     const clean = newSymbol.trim().toUpperCase();
     if (!clean) {
-      setFormError('กรุณากรอกชื่อย่อหุ้น (Symbol)');
+      setFormError('กรุณากรอกชื่อย่อสินทรัพย์ (Symbol)');
       return;
     }
     setSubmitting(true);
@@ -145,7 +193,7 @@ export function WatchlistClient({
       });
       const json = await res.json();
       if (!res.ok) {
-        setFormError(json.error || 'ไม่สามารถเพิ่มหุ้นได้');
+        setFormError(json.error || 'ไม่สามารถเพิ่มรายการได้');
       } else {
         if (Array.isArray(json.items)) setItems(json.items);
         setNewSymbol('');
@@ -167,14 +215,14 @@ export function WatchlistClient({
         <div>
           <div className="flex items-center gap-2.5">
             <h1 className="type-headline-lg text-[var(--color-ink)]">
-              Watchlist &amp; Multi-Stock Scanner
+              Watchlist &amp; Multi-Asset Scanner
             </h1>
             <span className="rounded-full bg-[var(--color-surface-subtle)] px-3 py-0.5 type-label-md text-[var(--color-muted)]">
               {dataSource === 'postgres' ? 'PostgreSQL' : 'Fallback Preview'}
             </span>
           </div>
           <p className="type-body-sm text-[var(--color-muted)] mt-1">
-            สแกนหุ้น SET &amp; US ด้วย 6 โซน CDC ActionZone V3, State Machine, Wilder&apos;s RSI/ATR และ Corporate Action Guard
+            สแกน SET, US &amp; CRYPTO ด้วย 6 โซน CDC ActionZone V3, Weekly Stage (EMA 30W), Regime Gate และ Corporate Action Guard
           </p>
         </div>
 
@@ -184,7 +232,7 @@ export function WatchlistClient({
           className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--color-primary)] px-5 type-label-lg text-[var(--color-on-primary)] hover:bg-[var(--color-primary-hover)] cursor-pointer ui-transition self-start md:self-auto"
         >
           <Plus className="h-4 w-4" strokeWidth={1.5} />
-          <span>เพิ่มหุ้นใน Watchlist</span>
+          <span>เพิ่มใน Watchlist</span>
         </button>
       </div>
 
@@ -201,23 +249,22 @@ export function WatchlistClient({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="ค้นหาชื่อหุ้น, ชื่อไทย หรือกลุ่มอุตสาหกรรม..."
+              placeholder="ค้นหาชื่อย่อ, ชื่อไทย หรือกลุ่ม..."
               className="cobalt-search h-10 w-full pl-10 pr-4 type-body-md"
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <div className="inline-flex items-center rounded-full bg-[var(--color-surface-subtle)] p-1">
-              {(['ALL', 'SET', 'US'] as const).map((mkt) => (
+              {(['ALL', 'SET', 'US', 'CRYPTO'] as const).map((mkt) => (
                 <button
                   key={mkt}
                   type="button"
                   onClick={() => setMarketFilter(mkt)}
-                  className={`rounded-full px-4 py-1.5 type-label-md cursor-pointer ui-transition ${
-                    marketFilter === mkt
-                      ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-                      : 'text-[var(--color-ink)] hover:text-[var(--color-primary)]'
-                  }`}
+                  className={`rounded-full px-3.5 py-1.5 type-label-md cursor-pointer ui-transition ${marketFilter === mkt
+                    ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                    : 'text-[var(--color-ink)] hover:text-[var(--color-primary)]'
+                    }`}
                 >
                   {mkt === 'ALL' ? 'ทั้งหมด' : mkt}
                 </button>
@@ -225,7 +272,7 @@ export function WatchlistClient({
             </div>
 
             <span className="rounded-full bg-[var(--color-primary-tint)] px-3 py-1 type-mono-sm text-[var(--color-on-primary-tint)]">
-              {filtered.length} / {items.length} หุ้น
+              {filtered.length} / {items.length} รายการ
             </span>
           </div>
         </div>
@@ -240,11 +287,10 @@ export function WatchlistClient({
                 key={chip.value}
                 type="button"
                 onClick={() => setSignalFilter(active ? 'ALL' : chip.value)}
-                className={`rounded-full px-3.5 py-1.5 type-label-md cursor-pointer ui-transition ${
-                  active
-                    ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-                    : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]'
-                }`}
+                className={`rounded-full px-3.5 py-1.5 type-label-md cursor-pointer ui-transition ${active
+                  ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                  : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]'
+                  }`}
               >
                 {chip.label}
               </button>
@@ -258,11 +304,10 @@ export function WatchlistClient({
           <button
             type="button"
             onClick={() => setZoneFilter('ALL')}
-            className={`rounded-full px-3.5 py-1.5 type-label-md cursor-pointer ui-transition ${
-              zoneFilter === 'ALL'
-                ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-                : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]'
-            }`}
+            className={`rounded-full px-3.5 py-1.5 type-label-md cursor-pointer ui-transition ${zoneFilter === 'ALL'
+              ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+              : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]'
+              }`}
           >
             ทั้งหมด
           </button>
@@ -274,11 +319,10 @@ export function WatchlistClient({
                 key={z}
                 type="button"
                 onClick={() => setZoneFilter(active ? 'ALL' : z)}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 type-label-md cursor-pointer ui-transition ${
-                  active
-                    ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-                    : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]'
-                }`}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 type-label-md cursor-pointer ui-transition ${active
+                  ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                  : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]'
+                  }`}
               >
                 <span
                   className="h-2 w-2 rounded-full"
@@ -294,7 +338,7 @@ export function WatchlistClient({
 
         {/* Financial Table */}
         <div className="overflow-x-auto -mx-6 px-6">
-          <table className="w-full min-w-[980px] border-collapse">
+          <table className="w-full min-w-[1080px] border-collapse">
             <thead>
               <tr className="bg-[var(--color-surface-subtle)] text-[var(--color-muted)] type-label-md">
                 <th className="rounded-l-2xl py-3 px-4 text-left font-medium">
@@ -303,7 +347,7 @@ export function WatchlistClient({
                     onClick={() => toggleSort('symbol')}
                     className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer"
                   >
-                    <span>หุ้น / Corporate Actions</span>
+                    <span>สินทรัพย์ / Corporate Actions</span>
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
                   </button>
                 </th>
@@ -337,6 +381,7 @@ export function WatchlistClient({
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
                   </button>
                 </th>
+                <th className="py-3 px-4 text-left font-medium">Stage / Regime / Gate</th>
                 <th className="py-3 px-4 text-left font-medium">State Machine</th>
                 <th className="py-3 px-4 text-right font-medium">
                   <button
@@ -364,15 +409,20 @@ export function WatchlistClient({
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center type-body-md text-[var(--color-muted)]">
-                    ไม่พบหุ้นที่ตรงกับเงื่อนไขการกรอง
+                  <td colSpan={9} className="py-12 text-center type-body-md text-[var(--color-muted)]">
+                    ไม่พบรายการที่ตรงกับเงื่อนไขการกรอง
                   </td>
                 </tr>
               ) : (
                 filtered.map((s) => {
                   const isPos = s.pctChange >= 0;
+                  const stageMeta = getStageBadgeMeta(s.weeklyStage, s.weeklySubstage);
+                  const regimeMeta = s.regimeLabel ? REGIME_LABELS[s.regimeLabel] : null;
+                  const gateMeta = s.gateStatus ? GATE_STATUS_META[s.gateStatus] : null;
+                  const gateAllows = !s.gateStatus || s.gateStatus === 'PASS';
                   const canPlanBuy =
                     !s.bearDivCaution &&
+                    gateAllows &&
                     (s.activeSignal === 'BUY_SIGNAL' ||
                       s.activeSignal === 'FIRST_GREEN_BUY' ||
                       s.activeSignal === 'RE_ENTRY' ||
@@ -401,13 +451,13 @@ export function WatchlistClient({
                               />
                             )}
                         </div>
-                        <p className="type-body-sm text-[var(--color-muted)] truncate max-w-[240px]">
+                        <p className="type-body-sm text-[var(--color-muted)] truncate max-w-[220px]">
                           {s.thaiName}
                         </p>
                       </td>
 
                       <td className="py-3.5 px-4 text-right type-mono-md text-[var(--color-ink)]">
-                        {formatPrice(s.lastRawClose, s.currency)}
+                        {formatAssetPrice(s.lastRawClose, s.currency, s.market)}
                       </td>
 
                       <td
@@ -421,6 +471,39 @@ export function WatchlistClient({
 
                       <td className="py-3.5 px-4">
                         <ZoneBadge zone={s.cdcZone} />
+                      </td>
+
+                      <td className="py-3.5 px-4">
+                        {stageMeta || regimeMeta || gateMeta ? (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {stageMeta && (
+                              <TonePill
+                                label={stageMeta.label}
+                                title={stageMeta.labelTh}
+                                cssTint={stageMeta.cssTint}
+                                cssOnTint={stageMeta.cssOnTint}
+                              />
+                            )}
+                            {regimeMeta && (
+                              <TonePill
+                                label={regimeMeta.label}
+                                title={`${regimeMeta.labelTh}${s.chop14 != null ? ` · CHOP ${s.chop14.toFixed(1)}` : ''}${s.er20 != null ? ` · ER ${s.er20.toFixed(2)}` : ''}`}
+                                cssTint={regimeMeta.cssTint}
+                                cssOnTint={regimeMeta.cssOnTint}
+                              />
+                            )}
+                            {gateMeta && (
+                              <TonePill
+                                label={gateMeta.label}
+                                title={gateMeta.labelTh}
+                                cssTint={gateMeta.cssTint}
+                                cssOnTint={gateMeta.cssOnTint}
+                              />
+                            )}
+                          </div>
+                        ) : (
+                          <span className="type-mono-sm text-[var(--color-muted)]">รอซิงก์</span>
+                        )}
                       </td>
 
                       <td className="py-3.5 px-4">
@@ -440,7 +523,7 @@ export function WatchlistClient({
 
                       <td className="py-3.5 px-4 text-right">
                         <div className="type-mono-md text-[var(--color-ink)]">
-                          {formatNumber(s.atr14, 2)}
+                          {formatAssetNumber(s.atr14, s.market)}
                         </div>
                         <div className="type-mono-sm text-[var(--color-danger)]">
                           {s.corporateActionGuard.suppressStopAlert ? (
@@ -449,8 +532,7 @@ export function WatchlistClient({
                             </span>
                           ) : (
                             <>
-                              Stop {formatPrice(s.suggestedStopLoss, s.currency)} (T{' '}
-                              {s.effectiveTickSize})
+                              Stop {formatAssetPrice(s.suggestedStopLoss, s.currency, s.market)}
                             </>
                           )}
                         </div>
@@ -460,11 +542,10 @@ export function WatchlistClient({
                         <div className="inline-flex items-center justify-end gap-2">
                           <Link
                             href={`/stock/${encodeURIComponent(s.symbol)}`}
-                            className={`inline-flex h-9 items-center rounded-full px-4 type-label-md ui-transition ${
-                              canPlanBuy
-                                ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:bg-[var(--color-primary-hover)]'
-                                : 'border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)]'
-                            }`}
+                            className={`inline-flex h-9 items-center rounded-full px-4 type-label-md whitespace-nowrap ui-transition ${canPlanBuy
+                              ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:bg-[var(--color-primary-hover)]'
+                              : 'border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)]'
+                              }`}
                           >
                             {canPlanBuy ? 'วางแผนเข้าซื้อ' : 'ดูรายละเอียด'}
                           </Link>
@@ -479,7 +560,7 @@ export function WatchlistClient({
         </div>
       </div>
 
-      {/* Add Stock Flat Modal (28px radius, 1px hairline, NO shadow/glassmorphism) */}
+      {/* Add Symbol Flat Modal (28px radius, 1px hairline, NO shadow/glassmorphism) */}
       {modalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
@@ -491,7 +572,7 @@ export function WatchlistClient({
             <div className="flex items-center justify-between pb-3 border-b border-[var(--color-hairline)]">
               <div>
                 <h2 id="add-watchlist-title" className="type-headline-md text-[var(--color-ink)]">
-                  เพิ่มหุ้นใน Watchlist
+                  เพิ่มใน Watchlist
                 </h2>
                 <p className="type-body-sm text-[var(--color-muted)]">
                   บันทึกลงตาราง <code className="type-mono-sm">watchlist_symbols</code>
@@ -512,19 +593,24 @@ export function WatchlistClient({
                 <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
                   ตลาด (Market)
                 </label>
-                <div className="inline-flex rounded-full bg-[var(--color-surface-subtle)] p-1">
-                  {(['SET', 'US'] as const).map((mkt) => (
+                <div className="inline-flex flex-wrap rounded-full bg-[var(--color-surface-subtle)] p-1">
+                  {(
+                    [
+                      { key: 'SET', label: 'SET (ไทย)' },
+                      { key: 'US', label: 'US (สหรัฐฯ)' },
+                      { key: 'CRYPTO', label: 'CRYPTO' },
+                    ] as const
+                  ).map((mkt) => (
                     <button
-                      key={mkt}
+                      key={mkt.key}
                       type="button"
-                      onClick={() => setNewMarket(mkt)}
-                      className={`rounded-full px-5 py-1.5 type-label-lg cursor-pointer ui-transition ${
-                        newMarket === mkt
-                          ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-                          : 'text-[var(--color-ink)]'
-                      }`}
+                      onClick={() => setNewMarket(mkt.key)}
+                      className={`rounded-full px-4 py-1.5 type-label-md cursor-pointer ui-transition ${newMarket === mkt.key
+                        ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                        : 'text-[var(--color-ink)]'
+                        }`}
                     >
-                      {mkt === 'SET' ? 'SET (หุ้นไทย)' : 'US (หุ้นสหรัฐฯ)'}
+                      {mkt.label}
                     </button>
                   ))}
                 </div>
@@ -532,15 +618,21 @@ export function WatchlistClient({
 
               <div>
                 <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
-                  ชื่อย่อหุ้น (Symbol) *
+                  ชื่อย่อสินทรัพย์ (Symbol) *
                 </label>
                 <input
                   type="text"
                   value={newSymbol}
                   onChange={(e) => setNewSymbol(e.target.value)}
-                  placeholder={newMarket === 'SET' ? 'เช่น SCB, MINT, GULF' : 'เช่น GOOGL, PLTR, NFLX'}
+                  placeholder={
+                    newMarket === 'SET'
+                      ? 'เช่น SCB.BK, MINT.BK, GULF.BK'
+                      : newMarket === 'CRYPTO'
+                        ? 'เช่น BTC-USD, ETH-USD, SOL-USD'
+                        : 'เช่น GOOGL, PLTR, NFLX'
+                  }
                   className="cobalt-input h-11 w-full px-4 type-mono-md uppercase"
-                  maxLength={12}
+                  maxLength={16}
                   required
                   autoFocus
                 />
@@ -548,26 +640,28 @@ export function WatchlistClient({
 
               <div>
                 <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
-                  ชื่อบริษัท (ไม่บังคับ)
+                  ชื่อ (ไม่บังคับ)
                 </label>
                 <input
                   type="text"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  placeholder="ชื่อบริษัทภาษาไทยหรืออังกฤษ"
+                  placeholder="ชื่อบริษัทหรือเหรียญภาษาไทย/อังกฤษ"
                   className="cobalt-input h-11 w-full px-4 type-body-md"
                 />
               </div>
 
               <div>
                 <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
-                  กลุ่มอุตสาหกรรม (ไม่บังคับ)
+                  กลุ่มอุตสาหกรรม / หมวดหมู่ (ไม่บังคับ)
                 </label>
                 <input
                   type="text"
                   value={newSector}
                   onChange={(e) => setNewSector(e.target.value)}
-                  placeholder="เช่น Banking, Semiconductors"
+                  placeholder={
+                    newMarket === 'CRYPTO' ? 'เช่น Layer 1, DeFi' : 'เช่น Banking, Semiconductors'
+                  }
                   className="cobalt-input h-11 w-full px-4 type-body-md"
                 />
               </div>

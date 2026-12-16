@@ -1,9 +1,12 @@
 # .antigravityrules — CDC Signal Desk
 
 ## 1. Scope & Architecture Guardrails
-- **Web-Only Decision Support:** This is a standalone Web Application for tracking SET (Thai) and US stocks on the web only.
+- **Web-Only Decision Support & Paper-Trading Sandbox:** Standalone Web Application for tracking `SET` (Thai equities), `US` (US equities), `CRYPTO` (USD pairs, `1D` closed bars), and reference `INDEX` symbols (`^SET.BK`, `^GSPC`) on the web only.
+- **Auto Paper-Trading Exception (Scheduled After Phase 1):** Internal, database-only simulated paper-trading (`demo_*` tables, **Long-Only**, two-step `T+1 Open` execution) is permitted only when implementing the explicitly scheduled Demo Portfolio phase.
+- **Short Signals Are Study-Only:** Short signals MUST be stored strictly as non-executable study records (`direction = 'SHORT'`, `is_executable = FALSE`) for evaluation and tracking. NEVER execute short orders or conflate `Short Study` records with `LONG` exit signals (`EXIT_SIGNAL`).
+- **Reference Indices:** `INDEX` symbols (`^SET.BK`, `^GSPC`) MUST have `is_tradable = FALSE` and NEVER generate executable orders.
 - **STRICT PROHIBITIONS:**
-  - NEVER add auto-trading execution code, broker order APIs, or EA trade submission.
+  - NEVER add real-money auto-trading execution code, broker/exchange order APIs, or EA trade submission.
   - NEVER add external notification integrations (LINE Notify, LINE Messaging API, Email, Web Push).
   - NEVER modify files or modules outside the explicitly requested task.
 
@@ -16,12 +19,13 @@
 - **CDC 6-Zone Badges:** Use Light/Dark Tint & On-Tint pairs defined in `DESIGN.md` inside tables, and theme-aware Solid colors on candlesticks and charts.
 
 ## 3. Mathematical & Strategy Formula Locks (Zero Drift)
-- **CDC ActionZone V3 (Long-Only):**
+- **Single Source of Truth:** Python (`engine/`) is the single source of truth for all Phase 1+ signal, regime, and weekly stage calculations. Frontend TypeScript reads persisted results from PostgreSQL and MUST NOT duplicate Phase 1+ signal math.
+- **CDC ActionZone V3 (Primary Engine):**
   - `FastMA = EMA(adj_close, 12)`, `SlowMA = EMA(adj_close, 26)`.
   - Enforce State Alternation between `First Green` (`buycond`) and `First Red` (`sellcond`) so primary Buy signals do not repeat within the same bullish cycle.
 - **Wilder's Smoothing (Cross-Platform TradingView Parity):**
   - `RSI(14)` and `ATR(14)` MUST use **Wilder's RMA (`alpha = 1/n`)**. NEVER substitute standard EMA (`2/(n+1)`).
-  - Always preheat indicator calculations with **250–400 historical daily bars**.
+  - Require a minimum of **250** historical daily bars for indicator preheating; the daily pipeline fetches **`period="5y"`** to warm up Weekly Stage (`EMA 30W`) and support 5-year A/B evaluation.
 - **Non-Repainting RSI Divergence:**
   - Confirm pivots strictly on closed bars after `lbR` bars (default `lbL=5, lbR=5`). NEVER use look-ahead or unclosed bar pivots.
   - Enforce the 4-tier filter: pivot distance `5–60` bars, price/RSI pivot alignment `<= 2` bars, no-crossing check between pivots, and configurable RSI zone filter (`<50` Bullish / `>50` Bearish).
@@ -30,12 +34,36 @@
   - Use `bull_div_memory` (setup in Red/Light Blue/Blue -> invalidate if price breaks `pivot_low_price` -> trigger on First Green or Blue).
   - Use Hidden Bullish Divergence in Yellow/Orange -> Green for `RE_ENTRY`.
   - Use Regular Bearish Divergence in Green for `BEAR_CAUTION` (tighten Trailing Stop, block scale-in), NOT immediate full exit.
+- **Phase 1 Regime Gate (Non-Repainting, `adj_*` OHLC):**
+  - Compute `CHOP(14)`, `Kaufman ER(20)`, and `BB-KC Squeeze` (`BB(20, 2.0 SD, ddof=0)` inside `KC(20 EMA, 1.5 × Wilder ATR(20))`) strictly on `adj_*` OHLC. Store `is_squeeze` as a separate boolean.
+  - Default `regime_label`: `CHOP` (`chop14 > 61.8` or `er20 < 0.20`), `TREND` (`chop14 < 38.2` and `er20 > 0.30`), else `NEUTRAL`.
+- **Phase 1 Weekly Stage Analysis (`EMA 30W` Only — NO Mansfield RS):**
+  - Resample `adj_*` OHLCV using `W-FRI` for `SET`/`US`/`INDEX` and `W-SUN` for `CRYPTO`.
+  - Align weekly metrics to daily bars strictly via backward `merge_asof` with `d >= W` (closed weekly bars only; zero repainting).
+  - Require at least **34** closed weekly bars (30 for initial `EMA 30W` + 4 for 4-week slope). If insufficient, return `NULL` for stage and multipliers (NEVER substitute `0.0`).
+  - **DO NOT** compute, store, or add Mansfield Relative Strength (excluded for all 3 markets).
+  - `ema30_slope_pct` compares `ema30_w[t]` vs. `ema30_w[t-4]` (flat band `±0.25%`). `s3_support_floor` is the rolling 8-week low of `weekly_adj_low` inside Stage 3 (evaluate `3B` breakdown against prior week's floor to avoid look-ahead).
+  - Normalize `vol_ratio_w` by `5 / trading_days_in_week` for `SET`/`US`/`INDEX` only; skip normalization for `CRYPTO`.
+  - **Stage Multipliers:** Long: `2A/2 = 1.0x`, `1B/2B = 0.5x`, `3A/3 = 0.25x`, `1A/1/3B/4 = 0.0x`. Short Study (non-executable): `4 = 1.0x`, `3B = 0.5x`, `1A/1/1B/2A/2/2B/3A/3 = 0.0x`.
+- **Closed-Bar Guard (`CRYPTO` 24/7):**
+  - Always drop `CRYPTO` bars with UTC date `>= today (UTC)` (including weekends) regardless of cron or manual trigger time.
 
 ## 4. Market Microstructure & Corporate Actions
-- **Adjusted vs. Raw Price:** Calculate ALL indicators (EMA, RSI, ATR) on `adj_close`; display prices, Tick Size rounding, and Position Sizing on `raw_close`.
-- **SET Tick Size (Effective 16 Nov 2026):** Strictly use `5–<10: 0.02`, `10–<25: 0.05`, `25–<50: 0.10` (and standard SET tiers for other ranges). Always floor Stop Loss to the valid tick.
-- **Board Lot:** SET `< 500 THB` = `100` shares, `>= 500 THB` = `50` shares; US = `1` share.
-- **Corporate Action Guard:** Flag XD/Split within 14 days and suppress false Stop Loss alerts on Ex-Date.
+- **Adjusted vs. Raw Price:** Calculate ALL indicators (EMA, RSI, ATR, Regime, Weekly Stage) on `adj_*` prices; display prices, Tick Size rounding, and Position Sizing on `raw_close`. When loading chart history (`getStockDeepDive`), query the **latest** 400 bars (`ORDER BY trade_date DESC LIMIT 400`, then sort `ASC`).
+- **Tick Size & Precision:**
+  - **SET (Effective 16 Nov 2026):** Strictly use `5–<10: 0.02`, `10–<25: 0.05`, `25–<50: 0.10` (and standard SET tiers for other ranges). Always floor Stop Loss to the valid tick.
+  - **US:** `0.01` tick.
+  - **CRYPTO:** Store prices/indicators at `NUMERIC(18, 8)` precision with a minimum floor of `1e-8` (NEVER clamp `CRYPTO` prices or Stop Loss to `0.01`).
+- **Board Lot & `qty_step`:**
+  - **SET:** Dynamic board lot by `raw_close` (`< 500 THB` = `100` shares, `>= 500 THB` = `50` shares); always compute dynamically in `market_rules` rather than relying solely on a static column.
+  - **US (Fractional, Dime!):** `qty_step = 0.000001` (6 decimal places).
+  - **CRYPTO:** `qty_step = 0.00000001` (8 decimal places).
+  - Keep market rules synchronized between `engine/market_rules.py` and `lib/market-rules.ts`.
+- **Commissions & Dividend WHT:** `*_commission_pct` in `user_settings` stores **1-way (per-side)** rates (do NOT divide by 2 again). Default dividend withholding tax rates: `SET = 10%`, `US = 15%`.
+- **Corporate Action Guard & Blackout (`SET`/`US` Only):**
+  - **UI Guard:** Flag `XD`/`SPLIT` within 14 calendar days and suppress false Stop Loss alerts on Ex-Date.
+  - **Entry Blackout (evaluated at `T+1` next business day, Mon–Fri):** `XD` = `[ex_date - 3 business days, ex_date]`; `SPLIT` = `[ex_date - 3 business days, ex_date + 1 business day]`. Does NOT block exits on open positions.
+  - **Source Precedence:** In `corporate_actions`, rows with `source = 'MANUAL'` take precedence over `'YFINANCE'`. Skip corporate actions for `CRYPTO`.
 
 ## 5. Verification Before Completion
-- Before declaring any task complete, verify: (1) TypeScript/Python syntax & types pass, (2) UI tokens match `DESIGN.md`, and (3) indicator/tick math matches Section 3–4 without drift.
+- Before declaring any task complete, verify: (1) TypeScript/Python syntax & types pass, (2) UI tokens match `DESIGN.md`, (3) indicator/tick/lot math matches Section 3–4 without drift, and (4) Phase 1+ signal modules pass a strict Truncation Test (no look-ahead bias) alongside existing `pytest` parity tests.

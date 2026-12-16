@@ -35,7 +35,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'กรุณาระบุชื่อย่อหุ้น (Symbol)' }, { status: 400 });
     }
 
-    const market: MarketCode = body.market === 'US' ? 'US' : 'SET';
+    const rawMarket = (body.market ?? 'SET').trim().toUpperCase();
+    if (rawMarket !== 'SET' && rawMarket !== 'US' && rawMarket !== 'CRYPTO') {
+      return NextResponse.json(
+        { error: 'ตลาดที่รองรับคือ SET, US หรือ CRYPTO เท่านั้น' },
+        { status: 400 },
+      );
+    }
+    const market: MarketCode = rawMarket;
+
     const result = await addWatchlistSymbol({
       symbol,
       market,

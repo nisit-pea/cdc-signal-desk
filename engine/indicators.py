@@ -17,7 +17,7 @@ CDCZone = Literal["green", "yellow", "orange", "red", "light_blue", "blue"]
 
 MIN_PREHEAT_BARS: int = 250
 RECOMMENDED_PREHEAT_BARS: int = 400
-
+PHASE1_MAX_HISTORY_BARS: int = 2000  # รองรับข้อมูล 5 ปี (SET/US ~1,250, CRYPTO ~1,826 แท่ง)
 
 @dataclass(frozen=True, slots=True)
 class OHLCVBar:
@@ -34,7 +34,7 @@ class OHLCVBar:
     adj_high: float
     adj_low: float
     adj_close: float
-    volume: int
+    volume: int | float
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +51,7 @@ class ComputedBar:
     adj_high: float
     adj_low: float
     adj_close: float
-    volume: int
+    volume: int | float
     ema_fast: Optional[float]
     ema_slow: Optional[float]
     rsi: Optional[float]
@@ -198,6 +198,7 @@ def compute_indicators(
     rsi_period: int = 14,
     atr_period: int = 14,
     atr_multiplier: float = 2.0,
+    min_stop_floor: float = 0.01,
 ) -> list[ComputedBar]:
     """Run CDC ActionZone V3 (with strict State Alternation) + Wilder's RSI & ATR."""
     adj_closes = [b.adj_close for b in bars]
@@ -247,8 +248,8 @@ def compute_indicators(
         )
 
         adj_atr_stop = (
-            max(0.01, bar.adj_close - atr * atr_multiplier) if atr is not None else None
-        )
+    max(min_stop_floor, bar.adj_close - atr * atr_multiplier) if atr is not None else None
+)
 
         computed.append(
             ComputedBar(

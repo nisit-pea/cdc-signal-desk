@@ -1,5 +1,5 @@
-export type MarketCode = 'SET' | 'US';
-export type WatchlistMarket = 'SET' | 'US' | 'INDEX';
+export type MarketCode = 'SET' | 'US' | 'CRYPTO';
+export type WatchlistMarket = 'SET' | 'US' | 'CRYPTO' | 'INDEX';
 
 export type CDCZone =
   | 'GREEN'
@@ -11,6 +11,29 @@ export type CDCZone =
 
 export type RegimeState = 'BULLISH' | 'BEARISH';
 export type BuyTriggerMode = 'CONSERVATIVE' | 'AGGRESSIVE';
+
+// Phase 1 Types
+export type RegimeLabel = 'TREND' | 'CHOP' | 'NEUTRAL';
+export type WeeklySubstage =
+  | '1A'
+  | '1'
+  | '1B'
+  | '2A'
+  | '2'
+  | '2B'
+  | '3A'
+  | '3'
+  | '3B'
+  | '4';
+export type GateStatus =
+  | 'PASS'
+  | 'CHOP_GATED'
+  | 'STAGE_VETO'
+  | 'BLACKOUT_XD'
+  | 'BLACKOUT_SPLIT'
+  | 'INSUFFICIENT_HISTORY';
+export type SignalDirection = 'LONG' | 'SHORT' | 'NEUTRAL';
+export type CorporateActionSource = 'YFINANCE' | 'MANUAL';
 
 export type ActiveSignal =
   | 'BUY_SIGNAL'
@@ -40,6 +63,14 @@ export interface UserSettings {
   usCommissionPct: number;
   roundSetLot: boolean;
   updatedAt?: string;
+  // Phase 1 Additions (optional to keep fallback defaults compatible)
+  cryptoCapitalUsd?: number;
+  cryptoCommissionPct?: number;
+  setDividendWhtPct?: number;
+  usDividendWhtPct?: number;
+  slippageBpsSet?: number;
+  slippageBpsUs?: number;
+  slippageBpsCrypto?: number;
 }
 
 export interface CorporateActionItem {
@@ -49,6 +80,7 @@ export interface CorporateActionItem {
   detail: string;
   rawDropAmount?: number | null;
   splitFactor?: number | null;
+  source?: CorporateActionSource;
 }
 
 export interface CorporateActionGuard {
@@ -86,6 +118,25 @@ export interface WatchlistItemState {
   effectiveTickSize: number;
   boardLotSize: number;
   corporateActionGuard: CorporateActionGuard;
+  // Phase 1 Additions (read directly from PostgreSQL — Python is single source of truth)
+  isTradable?: boolean;
+  qtyStep?: number;
+  chop14?: number | null;
+  er20?: number | null;
+  isSqueeze?: boolean | null;
+  regimeLabel?: RegimeLabel | null;
+  weeklyBarDate?: string | null;
+  weeklyStage?: number | null;
+  weeklySubstage?: WeeklySubstage | null;
+  ema30W?: number | null;
+  ema30SlopePct?: number | null;
+  distFromMa30Pct?: number | null;
+  s3SupportFloor?: number | null;
+  intraweekFloorBreach?: boolean;
+  volRatioW?: number | null;
+  stageSizeMultLong?: number | null;
+  stageSizeMultShortStudy?: number | null;
+  gateStatus?: GateStatus | null;
 }
 
 export interface OHLCVBarPoint {
@@ -132,6 +183,16 @@ export interface SignalLogRow {
   rsi14: number;
   atr14: number;
   notes: string;
+  // Phase 1 Additions
+  direction?: SignalDirection | null;
+  isExecutable?: boolean;
+  blockReason?: string | null;
+  weeklyStage?: number | null;
+  weeklySubstage?: WeeklySubstage | null;
+  stageSizeMult?: number | null;
+  regimeLabel?: RegimeLabel | null;
+  chop14?: number | null;
+  er20?: number | null;
 }
 
 export interface MarketIndexSummary {

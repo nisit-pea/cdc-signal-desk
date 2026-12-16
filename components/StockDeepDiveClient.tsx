@@ -18,30 +18,108 @@ import {
   formatSignedPct,
 } from '@/lib/format';
 import {
+  CRYPTO_TICK_SIZE,
   calculatePositionSizeWithFees,
   floorToValidTick,
 } from '@/lib/market-rules';
 import type { MarketCode, StockDeepDivePayload } from '@/lib/types';
-import { CDC_ZONES } from '@/lib/zones';
+import {
+  CDC_ZONES,
+  GATE_STATUS_META,
+  REGIME_LABELS,
+  getStageBadgeMeta,
+} from '@/lib/zones';
+
+function formatAssetPrice(value: number, currency: 'THB' | 'USD', isCrypto: boolean): string {
+  if (!isCrypto) return formatPrice(value, currency);
+  if (!Number.isFinite(value) || value === 0) return '$0.00';
+  const maxDigits = value >= 100 ? 2 : value >= 1 ? 4 : 8;
+  return `$${value.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: maxDigits,
+  })}`;
+}
+
+function formatInputPrice(value: number, isCrypto: boolean): string {
+  if (!Number.isFinite(value) || value <= 0) return isCrypto ? '0.00000001' : '0.00';
+  if (!isCrypto) return value.toFixed(2);
+  if (value >= 100) return value.toFixed(2);
+  if (value >= 1) return value.toFixed(4);
+  return value.toFixed(8);
+}
+
+function formatQty(value: number, market: MarketCode): string {
+  if (market === 'SET') return formatInteger(value);
+  if (!Number.isFinite(value) || value <= 0) return '0';
+  const maxDigits = market === 'CRYPTO' ? 8 : 6;
+  return value.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: maxDigits,
+  });
+}
+
+function formatStepLabel(step: number, market: MarketCode): string {
+  if (market === 'SET') return `Board Lot ${step}`;
+  if (market === 'US') return `Step ${step.toFixed(6).replace(/0+$/, '') || '1'}`;
+  return `Step ${step.toFixed(8).replace(/0+$/, '')}`;
+}
+
+function TonePill({
+  label,
+  title,
+  cssTint,
+  cssOnTint,
+}: {
+  label: string;
+  title?: string;
+  cssTint: string;
+  cssOnTint: string;
+}) {
+  return (
+    <span
+      title={title}
+      className="inline-flex items-center rounded-full px-3 py-1 type-label-md whitespace-nowrap"
+      style={{ backgroundColor: cssTint, color: cssOnTint }}
+    >
+      {label}
+    </span>
+  );
+}
 
 export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
   const { stock, bars, divergences, settings, allSymbols } = data;
-  const mkt: MarketCode = stock.market === 'SET' ? 'SET' : 'US';
-  const defaultCap = mkt === 'SET' ? settings.setCapitalThb : settings.usCapitalUsd;
-  const defaultComm = mkt === 'SET' ? settings.setCommissionPct : settings.usCommissionPct;
+  const mkt: MarketCode =
+    stock.market === 'SET' ? 'SET' : stock.market === 'CRYPTO' ? 'CRYPTO' : 'US';
+  const isCrypto = mkt === 'CRYPTO';
+  const minFloor = isCrypto ? CRYPTO_TICK_SIZE : 0.01;
 
-  const [entryPrice, setEntryPrice] = useState<string>(stock.lastRawClose.toFixed(2));
+  const defaultCap =
+    mkt === 'SET'
+      ? settings.setCapitalThb
+      : isCrypto
+        ? (settings.cryptoCapitalUsd ?? 10_000)
+        : settings.usCapitalUsd;
+  const defaultComm =
+    mkt === 'SET'
+      ? settings.setCommissionPct
+      : isCrypto
+        ? (settings.cryptoCommissionPct ?? 0.25)
+        : settings.usCommissionPct;
+
+  const [entryPrice, setEntryPrice] = useState<string>(
+    formatInputPrice(stock.lastRawClose, isCrypto),
+  );
   const [stopLossPrice, setStopLossPrice] = useState<string>(
-    stock.suggestedStopLoss.toFixed(2),
+    formatInputPrice(stock.suggestedStopLoss, isCrypto),
   );
   const [capital, setCapital] = useState<string>(String(defaultCap));
   const [riskPct, setRiskPct] = useState<string>(settings.riskPerTradePct.toFixed(2));
   const [maxPosPct, setMaxPosPct] = useState<string>(settings.maxPositionPct.toFixed(1));
-  const [commissionPct, setCommissionPct] = useState<string>(defaultComm.toFixed(3));
+  const [commissionPct, setCommissionPct] = useState<string>(defaultComm.toFixed(4));
 
   const calc = useMemo(() => {
-    const entry = Math.max(0.01, parseFloat(entryPrice) || stock.lastRawClose);
-    const stop = Math.max(0.01, parseFloat(stopLossPrice) || stock.suggestedStopLoss);
+    const entry = Math.max(minFloor, parseFloat(entryPrice) || stock.lastRawClose);
+    const stop = Math.max(minFloor, parseFloat(stopLossPrice) || stock.suggestedStopLoss);
     const cap = Math.max(0, parseFloat(capital) || defaultCap);
     const rPct = Math.max(0.1, Math.min(10, parseFloat(riskPct) || settings.riskPerTradePct));
     const mPct = Math.max(5, Math.min(100, parseFloat(maxPosPct) || settings.maxPositionPct));
@@ -57,6 +135,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
       market: mkt,
       enforceSetLot: settings.roundSetLot,
       scaleInBlocked: stock.bearDivCaution,
+      qtyStep: stock.qtyStep,
     });
   }, [
     entryPrice,
@@ -67,6 +146,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
     commissionPct,
     stock,
     mkt,
+    minFloor,
     defaultCap,
     settings,
   ]);
@@ -75,15 +155,18 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
     const entry = parseFloat(entryPrice) || stock.lastRawClose;
     if (mult === 'ema26') {
       const floored = floorToValidTick(Math.min(entry * 0.99, stock.ema26), mkt);
-      setStopLossPrice(floored.toFixed(2));
+      setStopLossPrice(formatInputPrice(floored, isCrypto));
     } else {
-      const floored = floorToValidTick(Math.max(0.01, entry - stock.atr14 * mult), mkt);
-      setStopLossPrice(floored.toFixed(2));
+      const floored = floorToValidTick(Math.max(minFloor, entry - stock.atr14 * mult), mkt);
+      setStopLossPrice(formatInputPrice(floored, isCrypto));
     }
   };
 
   const isPos = stock.pctChange >= 0;
   const zoneMeta = CDC_ZONES[stock.cdcZone];
+  const stageMeta = getStageBadgeMeta(stock.weeklyStage, stock.weeklySubstage);
+  const regimeMeta = stock.regimeLabel ? REGIME_LABELS[stock.regimeLabel] : null;
+  const gateMeta = stock.gateStatus ? GATE_STATUS_META[stock.gateStatus] : null;
 
   return (
     <div className="space-y-6">
@@ -96,11 +179,10 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
             <Link
               key={s.symbol}
               href={`/stock/${encodeURIComponent(s.symbol)}`}
-              className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 type-label-md whitespace-nowrap ui-transition ${
-                active
-                  ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-                  : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]'
-              }`}
+              className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 type-label-md whitespace-nowrap ui-transition ${active
+                ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                : 'bg-[var(--color-surface-subtle)] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]'
+                }`}
             >
               <span
                 className="h-2 w-2 rounded-full"
@@ -128,6 +210,30 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                   stock.activeSignal === 'EXIT_SIGNAL'
                 }
               />
+              {stageMeta && (
+                <TonePill
+                  label={stageMeta.label}
+                  title={stageMeta.labelTh}
+                  cssTint={stageMeta.cssTint}
+                  cssOnTint={stageMeta.cssOnTint}
+                />
+              )}
+              {regimeMeta && (
+                <TonePill
+                  label={regimeMeta.label}
+                  title={regimeMeta.labelTh}
+                  cssTint={regimeMeta.cssTint}
+                  cssOnTint={regimeMeta.cssOnTint}
+                />
+              )}
+              {gateMeta && (
+                <TonePill
+                  label={gateMeta.labelTh}
+                  title={gateMeta.label}
+                  cssTint={gateMeta.cssTint}
+                  cssOnTint={gateMeta.cssOnTint}
+                />
+              )}
               {stock.corporateActionGuard.flaggedWithin14Days &&
                 stock.corporateActionGuard.badgeText && (
                   <CorporateActionBadge
@@ -143,8 +249,8 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
             <p className="type-body-sm text-[var(--color-muted)]">
               {zoneMeta.meaningTh} ·{' '}
               <span className="type-mono-sm">
-                Tick {stock.effectiveTickSize} · Board Lot {stock.boardLotSize} · Regime{' '}
-                {stock.regimeState}
+                Tick {isCrypto ? '1e-8' : stock.effectiveTickSize} ·{' '}
+                {formatStepLabel(stock.boardLotSize, mkt)} · Regime {stock.regimeState}
               </span>
             </p>
           </div>
@@ -154,7 +260,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
               ราคาปิด Raw Close ({stock.lastTradeDate})
             </p>
             <p className="type-display-lg text-[var(--color-ink)] tabular-nums">
-              {formatPrice(stock.lastRawClose, stock.currency)}
+              {formatAssetPrice(stock.lastRawClose, stock.currency, isCrypto)}
             </p>
             <p
               className="type-mono-md"
@@ -166,6 +272,68 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
             </p>
           </div>
         </div>
+
+        {/* Phase 1: Weekly Stage & Regime Context Strip */}
+        {(stageMeta || regimeMeta || gateMeta) && (
+          <div className="grid grid-cols-1 gap-3 rounded-[20px] bg-[var(--color-surface-subtle)] p-4 sm:grid-cols-3">
+            <div>
+              <p className="type-label-md text-[var(--color-muted)]">Weekly Stage (EMA 30W)</p>
+              <p className="type-title-md text-[var(--color-ink)] mt-0.5">
+                {stageMeta ? `${stageMeta.label} · ${stageMeta.labelTh}` : 'ข้อมูลไม่พอ'}
+              </p>
+              <p className="type-mono-sm text-[var(--color-muted)]">
+                {stock.ema30W != null
+                  ? `EMA ${formatAssetPrice(stock.ema30W, stock.currency, isCrypto)}`
+                  : 'EMA —'}
+                {stock.ema30SlopePct != null
+                  ? ` · Slope ${formatSignedPct(stock.ema30SlopePct)}`
+                  : ''}
+                {stock.stageSizeMultLong != null
+                  ? ` · Size ${stock.stageSizeMultLong.toFixed(2)}×`
+                  : ''}
+              </p>
+            </div>
+
+            <div>
+              <p className="type-label-md text-[var(--color-muted)]">Regime Gate (CHOP / ER)</p>
+              <p className="type-title-md text-[var(--color-ink)] mt-0.5">
+                {regimeMeta ? `${regimeMeta.label} · ${regimeMeta.labelTh}` : '—'}
+                {stock.isSqueeze ? ' · SQUEEZE' : ''}
+              </p>
+              <p className="type-mono-sm text-[var(--color-muted)]">
+                CHOP(14) {stock.chop14 != null ? stock.chop14.toFixed(1) : '—'} · ER(20){' '}
+                {stock.er20 != null ? stock.er20.toFixed(2) : '—'}
+              </p>
+            </div>
+
+            <div>
+              <p className="type-label-md text-[var(--color-muted)]">Entry Gate Status</p>
+              <p className="type-title-md text-[var(--color-ink)] mt-0.5">
+                {gateMeta ? `${gateMeta.labelTh} (${stock.gateStatus})` : '—'}
+              </p>
+              <p className="type-mono-sm text-[var(--color-muted)]">
+                {stock.distFromMa30Pct != null
+                  ? `ห่าง EMA 30W ${formatSignedPct(stock.distFromMa30Pct)}`
+                  : '—'}
+                {stock.weeklyBarDate ? ` · สัปดาห์ ${stock.weeklyBarDate}` : ''}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Intraweek Stage 3 Floor Breach Warning */}
+        {stock.intraweekFloorBreach && (
+          <div className="rounded-[20px] bg-[var(--zone-orange-tint)] px-4 py-3 type-body-sm text-[var(--zone-orange-on-tint)] flex items-center gap-2.5">
+            <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+            <span>
+              <strong>เฝ้าระวังระหว่างสัปดาห์:</strong> ราคาปิดปรับปรุงหลุดแนวรับ Stage 3 (
+              {stock.s3SupportFloor != null
+                ? formatAssetPrice(stock.s3SupportFloor, stock.currency, isCrypto)
+                : '—'}
+              ) รอยืนยันวันปิดสัปดาห์
+            </span>
+          </div>
+        )}
 
         {/* Corporate Action Guard Banner */}
         {stock.corporateActionGuard.flaggedWithin14Days &&
@@ -267,8 +435,8 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                             {d.confirmTime}
                           </td>
                           <td className="py-3 px-4 text-right type-mono-sm text-[var(--color-ink)]">
-                            {formatPrice(d.pivot1RawPrice, stock.currency)} →{' '}
-                            {formatPrice(d.pivot2RawPrice, stock.currency)}
+                            {formatAssetPrice(d.pivot1RawPrice, stock.currency, isCrypto)} →{' '}
+                            {formatAssetPrice(d.pivot2RawPrice, stock.currency, isCrypto)}
                           </td>
                           <td className="py-3 px-4 text-right type-mono-sm text-[var(--color-primary)]">
                             {formatNumber(d.pivot1Rsi, 1)} → {formatNumber(d.pivot2Rsi, 1)}
@@ -290,7 +458,12 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                 ATR Position Sizing Calculator
               </h2>
               <p className="type-body-sm text-[var(--color-muted)]">
-                Tick Size ตลท. 16 พ.ย. 2569 · Board Lot {calc.boardLot} · รวมค่าคอมไป-กลับ
+                {mkt === 'SET'
+                  ? 'Tick Size ตลท. 16 พ.ย. 2569'
+                  : isCrypto
+                    ? 'Crypto Precision 8 ตำแหน่ง'
+                    : 'US Fractional 6 ตำแหน่ง'}{' '}
+                · {formatStepLabel(calc.boardLot, mkt)} · รวมค่าคอมไป-กลับ
               </p>
             </div>
 
@@ -308,17 +481,19 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
             {/* Hero Output Summary Card (Deep Ink -> Cobalt, 28px radius, zero shadow) */}
             <div className="hero-gradient rounded-[28px] p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="type-label-md text-white/80">จำนวนหุ้นที่แนะนำ</span>
+                <span className="type-label-md text-white/80">
+                  {isCrypto ? 'จำนวนหน่วยที่แนะนำ' : 'จำนวนหุ้นที่แนะนำ'}
+                </span>
                 <span className="rounded-full bg-white/15 px-2.5 py-0.5 type-label-md text-white">
-                  {mkt === 'US' ? 'Lot 1 Share' : `Board Lot ${calc.boardLot}`}
+                  {formatStepLabel(calc.boardLot, mkt)}
                 </span>
               </div>
 
               <div className="flex items-baseline gap-2">
                 <span className="type-display-lg text-white tabular-nums">
-                  {formatInteger(calc.shares)}
+                  {formatQty(calc.shares, mkt)}
                 </span>
-                <span className="type-body-md text-white/80">หุ้น</span>
+                <span className="type-body-md text-white/80">{isCrypto ? 'หน่วย' : 'หุ้น'}</span>
               </div>
 
               {calc.cappedByMaxPosition && calc.shares > 0 && (
@@ -372,8 +547,8 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                   </label>
                   <input
                     type="number"
-                    min={0.01}
-                    step={calc.entryTick}
+                    min={minFloor}
+                    step={isCrypto ? 'any' : calc.entryTick}
                     value={entryPrice}
                     onChange={(e) => setEntryPrice(e.target.value)}
                     className="cobalt-input h-11 w-full px-4 type-mono-md"
@@ -401,13 +576,13 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                     Stop Loss ({stock.currency})
                   </label>
                   <span className="type-mono-sm text-[var(--color-primary)]">
-                    Floored: {formatPrice(calc.stopLoss, stock.currency)} (T {calc.stopTick})
+                    Floored: {formatAssetPrice(calc.stopLoss, stock.currency, isCrypto)}
                   </span>
                 </div>
                 <input
                   type="number"
-                  min={0.01}
-                  step={calc.stopTick}
+                  min={minFloor}
+                  step={isCrypto ? 'any' : calc.stopTick}
                   value={stopLossPrice}
                   onChange={(e) => setStopLossPrice(e.target.value)}
                   className="cobalt-input h-11 w-full px-4 type-mono-md"
@@ -450,13 +625,13 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                 </div>
                 <div>
                   <label className="block type-label-md text-[var(--color-muted)] mb-1">
-                    ค่าคอมต่อขา (%) {mkt === 'SET' ? '+VAT' : ''}
+                    ค่าคอมสุทธิต่อขา (%)
                   </label>
                   <input
                     type="number"
                     min={0}
                     max={2}
-                    step={0.01}
+                    step={0.005}
                     value={commissionPct}
                     onChange={(e) => setCommissionPct(e.target.value)}
                     className="cobalt-input h-11 w-full px-4 type-mono-md"
@@ -484,12 +659,12 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                 <div className="flex items-center justify-between type-body-sm">
                   <span className="text-[var(--color-muted)]">จุดคุ้มทุน (Break-Even)</span>
                   <span className="type-mono-md text-[var(--color-ink)]">
-                    {formatPrice(calc.breakEvenPrice, stock.currency)}
+                    {formatAssetPrice(calc.breakEvenPrice, stock.currency, isCrypto)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between type-body-sm pt-1 border-t border-[var(--color-hairline)]">
                   <span className="text-[var(--color-muted)]">
-                    เป้า 2R ({formatPrice(calc.target2R, stock.currency)})
+                    เป้า 2R ({formatAssetPrice(calc.target2R, stock.currency, isCrypto)})
                   </span>
                   <span className="type-mono-md text-[var(--color-positive)]">
                     +{formatCurrencyAmount(calc.netProfit2R, stock.currency)}
@@ -497,7 +672,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                 </div>
                 <div className="flex items-center justify-between type-body-sm">
                   <span className="text-[var(--color-muted)]">
-                    เป้า 3R ({formatPrice(calc.target3R, stock.currency)})
+                    เป้า 3R ({formatAssetPrice(calc.target3R, stock.currency, isCrypto)})
                   </span>
                   <span className="type-mono-md text-[var(--color-primary)]">
                     +{formatCurrencyAmount(calc.netProfit3R, stock.currency)}

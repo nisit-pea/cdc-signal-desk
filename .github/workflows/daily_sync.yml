@@ -1,17 +1,17 @@
-name: Daily Stock Signal Sync (CDC ActionZone V3 + Wilder RSI)
+name: Daily Stock Signal Sync (CDC ActionZone V3 + Phase 1)
 
 on:
   schedule:
-    # หุ้นไทย (SET) ปิดตลาด 16:30 น. (ATC ~16:40 น.) -> รัน 17:00 น. ICT (10:00 UTC จันทร์-ศุกร์)
-    # เว้นระยะ +30 นาทีให้ Yahoo Finance (.BK) และ Adj Close ปิดแท่งสมบูรณ์ 100%
-    - cron: '0 10 * * 1-5'
+    # หุ้นไทย (SET) ปิดตลาด 16:30 น. (ATC ~16:40 น.) -> รัน 17:30 น. ICT (10:30 UTC จันทร์-ศุกร์)
+    - cron: '30 10 * * 1-5'
     # หุ้นสหรัฐฯ (US) ปิดตลาด 16:00 ET (EST = 21:00 UTC / EDT = 20:00 UTC) -> รัน 04:45 น. ICT (21:45 UTC จันทร์-ศุกร์)
-    # ครอบคลุมทั้งช่วง EST และ EDT พร้อมเว้นระยะ +45 นาทีให้ EOD Adj Close นิ่งก่อนคำนวณ
     - cron: '45 21 * * 1-5'
+    # คริปโต (CRYPTO) ปิดแท่งรายวัน 00:00 UTC (07:00 น. ICT) -> รัน 07:30 น. ICT (00:30 UTC ทุกวัน)
+    - cron: '30 0 * * *'
   workflow_dispatch:
     inputs:
       market:
-        description: 'เลือกตลาดที่ต้องการซิงก์ (ALL / SET / US)'
+        description: 'เลือกตลาดที่ต้องการซิงก์ (ALL / SET / US / CRYPTO)'
         required: true
         default: 'ALL'
         type: choice
@@ -19,6 +19,7 @@ on:
           - ALL
           - SET
           - US
+          - CRYPTO
 
 permissions:
   contents: read
@@ -57,9 +58,12 @@ jobs:
             engine/divergence.py \
             engine/state_machine.py \
             engine/market_rules.py \
+            engine/regime.py \
+            engine/stage_weekly.py \
+            engine/backtest_phase1.py \
             engine/run_pipeline.py
 
-      - name: Run Python Signal Engine (400-Bar Preheat -> PostgreSQL Upsert)
+      - name: Run Python Signal Engine (5Y History -> PostgreSQL Upsert)
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           EVENT_NAME: ${{ github.event_name }}
@@ -73,17 +77,20 @@ jobs:
 
           if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
             TARGET_MARKET="${INPUT_MARKET:-ALL}"
-          elif [ "${EVENT_SCHEDULE}" = "0 10 * * 1-5" ]; then
+          elif [ "${EVENT_SCHEDULE}" = "30 10 * * 1-5" ]; then
             TARGET_MARKET="SET"
           elif [ "${EVENT_SCHEDULE}" = "45 21 * * 1-5" ]; then
             TARGET_MARKET="US"
+          elif [ "${EVENT_SCHEDULE}" = "30 0 * * *" ]; then
+            TARGET_MARKET="CRYPTO"
           else
             TARGET_MARKET="ALL"
           fi
 
-          echo "Syncing market=${TARGET_MARKET} (preheat=400 bars, source=yfinance, sink=postgres)"
+          echo "Syncing market=${TARGET_MARKET} (period=5y, max_bars=2000, source=yfinance, sink=postgres)"
           .venv/bin/python -m engine.run_pipeline \
             --market "${TARGET_MARKET}" \
             --source yfinance \
             --sink postgres \
-            --bars 400
+            --period 5y \
+            --bars 2000

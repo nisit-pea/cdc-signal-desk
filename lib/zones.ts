@@ -1,4 +1,4 @@
-import type { CDCZone, UserSettings } from './types';
+import type { CDCZone, GateStatus, RegimeLabel, UserSettings, WeeklySubstage } from './types';
 
 export interface ZoneMeta {
   key: CDCZone;
@@ -160,6 +160,116 @@ export const CDC_ZONE_ORDER: CDCZone[] = [
   'BLUE',
 ];
 
+// ============================================================================
+// Phase 1: Stage, Regime & Gate Badge Metadata (reuses DESIGN.md CSS variables)
+// ============================================================================
+
+export interface PillToneMeta {
+  label: string;
+  labelTh: string;
+  cssTint: string;
+  cssOnTint: string;
+}
+
+export const REGIME_LABELS: Record<RegimeLabel, PillToneMeta> = {
+  TREND: {
+    label: 'TREND',
+    labelTh: 'มีเทรนด์',
+    cssTint: 'var(--zone-green-tint)',
+    cssOnTint: 'var(--zone-green-on-tint)',
+  },
+  NEUTRAL: {
+    label: 'NEUTRAL',
+    labelTh: 'กลางๆ',
+    cssTint: 'var(--color-surface-subtle)',
+    cssOnTint: 'var(--color-muted)',
+  },
+  CHOP: {
+    label: 'CHOP',
+    labelTh: 'ไซด์เวย์/ผันผวน',
+    cssTint: 'var(--zone-yellow-tint)',
+    cssOnTint: 'var(--zone-yellow-on-tint)',
+  },
+};
+
+export const GATE_STATUS_META: Record<GateStatus, PillToneMeta> = {
+  PASS: {
+    label: 'PASS',
+    labelTh: 'ผ่านเกณฑ์',
+    cssTint: 'var(--zone-green-tint)',
+    cssOnTint: 'var(--zone-green-on-tint)',
+  },
+  CHOP_GATED: {
+    label: 'CHOP',
+    labelTh: 'ติดกรอง Chop',
+    cssTint: 'var(--zone-yellow-tint)',
+    cssOnTint: 'var(--zone-yellow-on-tint)',
+  },
+  STAGE_VETO: {
+    label: 'VETO',
+    labelTh: 'ติดกรอง Stage',
+    cssTint: 'var(--zone-red-tint)',
+    cssOnTint: 'var(--zone-red-on-tint)',
+  },
+  BLACKOUT_XD: {
+    label: 'XD BLK',
+    labelTh: 'Blackout XD',
+    cssTint: 'var(--zone-orange-tint)',
+    cssOnTint: 'var(--zone-orange-on-tint)',
+  },
+  BLACKOUT_SPLIT: {
+    label: 'SPLIT BLK',
+    labelTh: 'Blackout Split',
+    cssTint: 'var(--zone-orange-tint)',
+    cssOnTint: 'var(--zone-orange-on-tint)',
+  },
+  INSUFFICIENT_HISTORY: {
+    label: 'LOW HIST',
+    labelTh: 'ข้อมูลไม่พอ',
+    cssTint: 'var(--color-surface-subtle)',
+    cssOnTint: 'var(--color-muted)',
+  },
+};
+
+export function getStageBadgeMeta(
+  stage: number | null | undefined,
+  substage: WeeklySubstage | null | undefined,
+): PillToneMeta | null {
+  if (!stage && !substage) return null;
+  const code = substage ?? String(stage);
+  const major = stage ?? Number(code[0]);
+  if (major === 2) {
+    return {
+      label: `S${code}`,
+      labelTh: 'Stage 2 ขาขึ้น',
+      cssTint: 'var(--zone-green-tint)',
+      cssOnTint: 'var(--zone-green-on-tint)',
+    };
+  }
+  if (major === 1) {
+    return {
+      label: `S${code}`,
+      labelTh: 'Stage 1 สะสมพลัง',
+      cssTint: code === '1B' ? 'var(--zone-blue-tint)' : 'var(--color-surface-subtle)',
+      cssOnTint: code === '1B' ? 'var(--zone-blue-on-tint)' : 'var(--color-muted)',
+    };
+  }
+  if (major === 3) {
+    return {
+      label: `S${code}`,
+      labelTh: 'Stage 3 แจกจ่าย',
+      cssTint: code === '3B' ? 'var(--zone-red-tint)' : 'var(--zone-orange-tint)',
+      cssOnTint: code === '3B' ? 'var(--zone-red-on-tint)' : 'var(--zone-orange-on-tint)',
+    };
+  }
+  return {
+    label: `S${code}`,
+    labelTh: 'Stage 4 ขาลง',
+    cssTint: 'var(--zone-red-tint)',
+    cssOnTint: 'var(--zone-red-on-tint)',
+  };
+}
+
 export const DEFAULT_USER_SETTINGS: UserSettings = {
   buyTriggerMode: 'CONSERVATIVE',
   pivotLbL: 5,
@@ -167,14 +277,21 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   bullMemoryBars: 15,
   useRsiZoneFilter: true,
   atrStopMultiplier: 2.0,
-  atrCautionMultiplier: 1.25,
+  atrCautionMultiplier: 1.5,
   corpActionGuardEnabled: true,
   setCapitalThb: 1_000_000,
-  usCapitalUsd: 50_000,
+  usCapitalUsd: 10_000,
+  cryptoCapitalUsd: 10_000,
   usdThbRate: 34.5,
   riskPerTradePct: 1.5,
   maxPositionPct: 20.0,
-  setCommissionPct: 0.157,
-  usCommissionPct: 0.1,
+  setCommissionPct: 0.075,
+  usCommissionPct: 0.15,
+  cryptoCommissionPct: 0.25,
+  setDividendWhtPct: 10.0,
+  usDividendWhtPct: 15.0,
+  slippageBpsSet: 5,
+  slippageBpsUs: 5,
+  slippageBpsCrypto: 10,
   roundSetLot: true,
 };

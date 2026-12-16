@@ -396,15 +396,17 @@ def run_role_based_state_machine(
                 and bar.atr > 0.0
                 else None
             )
+            price_digits = 8 if market == "CRYPTO" else 4
+            atr_digits = 8 if market == "CRYPTO" else 6
             signals_log.append(
                 SignalLogRecord(
                     trade_date=bar.time,
                     signal_type=bar_signal,
                     cdc_zone=bar.zone,
-                    trigger_price=round(bar.close, 4),
+                    trigger_price=round(bar.close, price_digits),
                     suggested_stop_loss=suggested_stop,
                     rsi14=round(bar.rsi if bar.rsi is not None else 50.0, 4),
-                    atr14=round(bar.atr if bar.atr is not None else 0.0, 6),
+                    atr14=round(bar.atr if bar.atr is not None else 0.0, atr_digits),
                     ex_date_stop_suppressed=is_ex_date,
                     notes=signal_note,
                 )

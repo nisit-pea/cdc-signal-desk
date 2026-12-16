@@ -549,8 +549,11 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
   }));
 
   if (source === 'postgres') {
-    const meta = items.find((s) => s.symbol === symbol);
+    const meta = items.find(
+      (s) => s.symbol === symbol || s.symbol === `${symbol}.BK`,
+    );
     if (!meta) return null;
+    const dbSymbol = meta.symbol;
 
     // Fetch the LATEST 400 bars from 5-year history, then re-sort ascending for charting
     const ohlcvRes = await dbQueryStrict<{

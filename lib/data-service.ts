@@ -358,7 +358,7 @@ export async function getWatchlistStates(): Promise<{
       indices.push({
         symbol: r.symbol,
         label: r.name || r.symbol,
-        marketLabel: r.symbol.includes('SET') ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
+        marketLabel: (r.symbol.includes('SET') || r.symbol.includes('TDEX')) ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
         lastTradeDate: lastDate,
         lastRawClose: rawClose,
         pctChange: Number(r.pct_change ?? 0),

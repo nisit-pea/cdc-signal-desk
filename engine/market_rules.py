@@ -13,21 +13,36 @@ Rules locked by .antigravityrules Section 4:
     200 - < 400:     1.00
     >= 400:          2.00
   US Equities:       0.01
+  CRYPTO:            0.00000001 (NUMERIC(18, 8), minimum floor 1e-8)
 - Stop Loss MUST ALWAYS be floored down to the valid market tick.
-- Board Lot: SET < 500 THB = 100 shares, >= 500 THB = 50 shares; US = 1 share.
+- Board Lot / qty_step:
+    SET:    dynamic by raw_close (< 500 THB = 100 shares, >= 500 THB = 50 shares)
+    US:     0.000001 (6-decimal fractional, Dime!)
+    CRYPTO: 0.00000001 (8-decimal precision)
 - Corporate Action Guard: Flag XD/Split within 14 calendar days & suppress false
   Stop Loss alerts on Ex-Date.
+- Entry Blackout (SET/US only, evaluated at T+1 next business day Mon-Fri):
+    XD:    [ex_date - 3 business days, ex_date]
+    SPLIT: [ex_date - 3 business days, ex_date + 1 business day]
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal, ROUND_FLOOR
 import math
 from typing import Literal, Optional, Sequence
 
-MarketCode = Literal["SET", "US"]
+MarketCode = Literal["SET", "US", "CRYPTO"]
 CorporateActionType = Literal["XD", "SPLIT"]
+CorporateActionSource = Literal["YFINANCE", "MANUAL"]
+BlackoutStatus = Literal["BLACKOUT_XD", "BLACKOUT_SPLIT"]
+
+CRYPTO_TICK_SIZE: float = 1e-8
+US_QTY_STEP: float = 0.000001
+CRYPTO_QTY_STEP: float = 0.00000001
+_CRYPTO_TICK_DEC = Decimal("0.00000001")
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +54,7 @@ class CorporateActionEvent:
     detail: str
     raw_drop_amount: Optional[float] = None
     split_factor: Optional[float] = None
+    source: CorporateActionSource = "YFINANCE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,8 +76,8 @@ class PositionSizingResult:
     entry_price: float
     stop_loss: float  # Strictly floored to valid market tick
     tick_size: float
-    board_lot: int
-    recommended_shares: int
+    board_lot: int | float
+    recommended_shares: int | float
     position_value: float
     max_risk_budget: float
     actual_risk_amount: float
@@ -122,7 +138,9 @@ def get_set_tick_size_2026(price: float) -> float:
 
 
 def get_tick_size(price: float, market: MarketCode = "SET") -> float:
-    """Return valid tick size for SET (effective 16 Nov 2026) or US equities."""
+    """Return valid tick size for SET (effective 16 Nov 2026), US, or CRYPTO."""
+    if market == "CRYPTO":
+        return CRYPTO_TICK_SIZE
     if market == "US":
         return 0.01
     return get_set_tick_size_2026(price)
@@ -131,9 +149,16 @@ def get_tick_size(price: float, market: MarketCode = "SET") -> float:
 def floor_to_valid_tick(price: float, market: MarketCode = "SET") -> float:
     """Strictly floor a price (e.g. Stop Loss) down to the nearest valid tick.
 
-    Uses integer scaling (x10,000) to avoid IEEE-754 float division drift such as
-    `math.floor(29.70 / 0.10) == 296` (which would erroneously drop 29.70 -> 29.60).
+    - CRYPTO uses exact Decimal flooring at 1e-8 (never clamped to 0.01).
+    - SET/US use integer scaling (x10,000) to avoid IEEE-754 drift such as
+      `math.floor(29.70 / 0.10) == 296`.
     """
+    if market == "CRYPTO":
+        if not math.isfinite(price) or price <= 0.0:
+            return CRYPTO_TICK_SIZE
+        floored_dec = Decimal(str(price)).quantize(_CRYPTO_TICK_DEC, rounding=ROUND_FLOOR)
+        return max(CRYPTO_TICK_SIZE, float(floored_dec))
+
     if not math.isfinite(price) or price <= 0.0:
         return 0.01
 
@@ -150,11 +175,35 @@ def floor_to_valid_tick(price: float, market: MarketCode = "SET") -> float:
 floor_to_tick = floor_to_valid_tick
 
 
-def get_board_lot_size(raw_price: float, market: MarketCode) -> int:
-    """Return Board Lot size: SET < 500 THB = 100, >= 500 THB = 50; US = 1."""
+def get_qty_step(raw_price: float, market: MarketCode) -> float:
+    """Return canonical quantity step for a market."""
+    if market == "CRYPTO":
+        return CRYPTO_QTY_STEP
     if market == "US":
-        return 1
-    return 50 if raw_price >= 500.0 else 100
+        return US_QTY_STEP
+    return 50.0 if raw_price >= 500.0 else 100.0
+
+
+def get_board_lot_size(raw_price: float, market: MarketCode) -> int | float:
+    """Return Board Lot / qty_step: SET < 500 = 100, >= 500 = 50; US = 1e-6; CRYPTO = 1e-8."""
+    if market == "SET":
+        return 50 if raw_price >= 500.0 else 100
+    return get_qty_step(raw_price, market)
+
+
+def floor_to_qty_step(raw_qty: float, step: float) -> float:
+    """Strictly floor a fractional quantity down to an exact multiple of `step`."""
+    if (
+        not math.isfinite(raw_qty)
+        or raw_qty <= 0.0
+        or not math.isfinite(step)
+        or step <= 0.0
+    ):
+        return 0.0
+    qty_dec = Decimal(str(raw_qty))
+    step_dec = Decimal(str(step))
+    units = (qty_dec / step_dec).to_integral_value(rounding=ROUND_FLOOR)
+    return float(units * step_dec)
 
 
 def floor_to_board_lot(
@@ -162,13 +211,24 @@ def floor_to_board_lot(
     raw_price: float,
     market: MarketCode,
     enforce_set_lot: bool = True,
-) -> int:
-    """Floor share count down to a valid market board lot."""
-    safe_shares = max(0, int(math.floor(raw_shares)))
-    if market == "US" or not enforce_set_lot:
-        return safe_shares
-    lot = get_board_lot_size(raw_price, market)
-    return (safe_shares // lot) * lot
+    qty_step: Optional[float] = None,
+) -> int | float:
+    """Floor share/coin count down to a valid SET board lot or US/CRYPTO qty_step."""
+    if market == "SET":
+        if not math.isfinite(raw_shares) or raw_shares <= 0.0:
+            return 0
+        safe_shares = int(math.floor(raw_shares))
+        if not enforce_set_lot:
+            return safe_shares
+        lot = 50 if raw_price >= 500.0 else 100
+        return (safe_shares // lot) * lot
+
+    resolved_step = (
+        qty_step
+        if (qty_step is not None and math.isfinite(qty_step) and qty_step > 0.0)
+        else get_qty_step(raw_price, market)
+    )
+    return floor_to_qty_step(raw_shares, resolved_step)
 
 
 def compute_raw_atr_stop(
@@ -179,8 +239,9 @@ def compute_raw_atr_stop(
     market: MarketCode,
 ) -> float:
     """Translate adjusted Wilder ATR distance to raw price space and floor to tick."""
+    floor_min = CRYPTO_TICK_SIZE if market == "CRYPTO" else 0.01
     raw_ratio = (raw_close / adj_close) if adj_close > 0.0 else 1.0
-    raw_stop_unrounded = max(0.01, raw_close - atr_adj * atr_multiplier * raw_ratio)
+    raw_stop_unrounded = max(floor_min, raw_close - atr_adj * atr_multiplier * raw_ratio)
     return floor_to_valid_tick(raw_stop_unrounded, market)
 
 
@@ -197,6 +258,7 @@ def calculate_position_size(
     max_position_pct: Optional[float] = None,
     enforce_set_lot: bool = True,
     scale_in_blocked: bool = False,
+    qty_step: Optional[float] = None,
     # Ergonomic shorthand aliases matching unit test & spec signatures
     equity: Optional[float] = None,
     entry_price: Optional[float] = None,
@@ -206,12 +268,11 @@ def calculate_position_size(
 ) -> PositionSizingResult:
     """Calculate ATR risk-based Position Size on raw_close with tick, cap, and lot locks.
 
-    Accepts either an explicit `raw_stop_loss` or `atr14` (+ `atr_multiplier`/`atr_mult`,
-    optional `adj_close` for raw/adj scaling). Enforces:
-    - Stop Loss strictly floored to valid market tick (SET 16 Nov 2026 / US 0.01)
+    Enforces:
+    - Stop Loss strictly floored to valid market tick (SET 2026 / US 0.01 / CRYPTO 1e-8)
     - Dual cap: `min(shares_by_risk, shares_by_max_position_pct)`
-    - Board Lot flooring: SET < 500 = 100, >= 500 = 50; US = 1
-    - Zero shares if stop >= entry, invalid capital/risk, or `scale_in_blocked`
+    - SET dynamic board lot (< 500 = 100, >= 500 = 50); US = 0.000001; CRYPTO = 0.00000001
+    - Zero quantity if stop >= entry, invalid capital/risk, or `scale_in_blocked`
     """
     resolved_entry = raw_entry_price if raw_entry_price is not None else entry_price
     resolved_capital = portfolio_capital if portfolio_capital is not None else equity
@@ -232,9 +293,15 @@ def calculate_position_size(
     )
 
     if resolved_entry is None or resolved_capital is None:
-        raise TypeError("calculate_position_size requires entry_price/raw_entry_price and equity/portfolio_capital")
+        raise TypeError(
+            "calculate_position_size requires entry_price/raw_entry_price and equity/portfolio_capital"
+        )
 
-    entry = max(0.01, resolved_entry)
+    floor_min = CRYPTO_TICK_SIZE if market == "CRYPTO" else 0.01
+    price_decimals = 8 if market == "CRYPTO" else 2
+    risk_decimals = 8 if market == "CRYPTO" else 4
+
+    entry = max(floor_min, resolved_entry)
     if raw_stop_loss is not None:
         stop = floor_to_valid_tick(raw_stop_loss, market)
     elif atr14 is not None and atr14 > 0.0:
@@ -249,10 +316,15 @@ def calculate_position_size(
         stop = entry  # Forces is_valid = False (no silent fallback)
 
     tick = get_tick_size(stop, market)
-    board_lot = get_board_lot_size(entry, market)
+    board_lot = (
+        qty_step
+        if (market != "SET" and qty_step is not None and math.isfinite(qty_step) and qty_step > 0.0)
+        else get_board_lot_size(entry, market)
+    )
     risk_per_share = entry - stop
     is_valid = (
-        risk_per_share > 0.0
+        math.isfinite(risk_per_share)
+        and risk_per_share > 0.0
         and resolved_capital > 0.0
         and resolved_risk_pct > 0.0
         and resolved_max_pos_pct > 0.0
@@ -261,11 +333,11 @@ def calculate_position_size(
 
     if not is_valid or scale_in_blocked:
         return PositionSizingResult(
-            entry_price=round(entry, 2),
+            entry_price=round(entry, price_decimals),
             stop_loss=stop,
             tick_size=tick,
             board_lot=board_lot,
-            recommended_shares=0,
+            recommended_shares=0 if market == "SET" else 0.0,
             position_value=0.0,
             max_risk_budget=round(max_risk_budget, 2),
             actual_risk_amount=0.0,
@@ -274,9 +346,9 @@ def calculate_position_size(
             capped_by_max_position=False,
             portfolio_weight_pct=0.0,
             stop_distance_pct=round(((entry - stop) / entry) * 100.0, 2) if entry > 0 else 0.0,
-            risk_per_share=round(max(0.0, risk_per_share), 4),
-            target_2r=round(entry + max(0.0, risk_per_share) * 2.0, 2),
-            target_3r=round(entry + max(0.0, risk_per_share) * 3.0, 2),
+            risk_per_share=round(max(0.0, risk_per_share), risk_decimals),
+            target_2r=round(entry + max(0.0, risk_per_share) * 2.0, price_decimals),
+            target_3r=round(entry + max(0.0, risk_per_share) * 3.0, price_decimals),
             is_valid=is_valid,
             scale_in_blocked=scale_in_blocked,
         )
@@ -287,16 +359,23 @@ def calculate_position_size(
     capped_by_max_pos = shares_by_cap < shares_by_risk
 
     raw_shares = min(shares_by_risk, shares_by_cap)
-    shares = floor_to_board_lot(raw_shares, entry, market, enforce_set_lot=enforce_set_lot)
+    shares = floor_to_board_lot(
+        raw_shares,
+        entry,
+        market,
+        enforce_set_lot=enforce_set_lot,
+        qty_step=qty_step,
+    )
 
-    position_value = shares * entry
-    actual_risk = shares * risk_per_share
+    shares_f = float(shares)
+    position_value = shares_f * entry
+    actual_risk = shares_f * risk_per_share
     actual_risk_pct = (actual_risk / resolved_capital) * 100.0 if resolved_capital > 0 else 0.0
     weight_pct = (position_value / resolved_capital) * 100.0 if resolved_capital > 0 else 0.0
     stop_dist_pct = ((entry - stop) / entry) * 100.0 if entry > 0 else 0.0
 
     return PositionSizingResult(
-        entry_price=round(entry, 2),
+        entry_price=round(entry, price_decimals),
         stop_loss=stop,
         tick_size=tick,
         board_lot=board_lot,
@@ -309,9 +388,9 @@ def calculate_position_size(
         capped_by_max_position=capped_by_max_pos,
         portfolio_weight_pct=round(weight_pct, 2),
         stop_distance_pct=round(stop_dist_pct, 2),
-        risk_per_share=round(risk_per_share, 4),
-        target_2r=round(entry + risk_per_share * 2.0, 2),
-        target_3r=round(entry + risk_per_share * 3.0, 2),
+        risk_per_share=round(risk_per_share, risk_decimals),
+        target_2r=round(entry + risk_per_share * 2.0, price_decimals),
+        target_3r=round(entry + risk_per_share * 3.0, price_decimals),
         is_valid=True,
         scale_in_blocked=False,
     )
@@ -325,6 +404,84 @@ def calendar_days_between(reference_iso_date: str, target_iso_date: str) -> int:
     except ValueError:
         return 999
     return (tgt - ref).days
+
+
+def add_business_days(ref: date, n: int) -> date:
+    """Shift a date by `n` weekday business days (Mon-Fri, no exchange holiday calendar)."""
+    if n == 0:
+        return ref
+    step = 1 if n > 0 else -1
+    remaining = abs(n)
+    cursor = ref
+    while remaining > 0:
+        cursor += timedelta(days=step)
+        if cursor.weekday() < 5:
+            remaining -= 1
+    return cursor
+
+
+def evaluate_entry_blackout(
+    signal_date: str,
+    actions: Optional[Sequence[CorporateActionEvent]],
+    market: MarketCode,
+) -> Optional[BlackoutStatus]:
+    """Evaluate Phase 1 entry blackout at T+1 next business day (Mon-Fri).
+
+    - Skipped for CRYPTO (returns None).
+    - XD:    T+1 in [ex_date - 3 business days, ex_date]
+    - SPLIT: T+1 in [ex_date - 3 business days, ex_date + 1 business day]
+    - If both overlap, BLACKOUT_SPLIT takes precedence.
+    """
+    if market == "CRYPTO" or not actions:
+        return None
+    try:
+        ref = date.fromisoformat(signal_date)
+    except ValueError:
+        return None
+
+    t_plus_1 = add_business_days(ref, 1)
+    xd_hit = False
+
+    for act in actions:
+        try:
+            ex_d = date.fromisoformat(act.ex_date)
+        except ValueError:
+            continue
+        start = add_business_days(ex_d, -3)
+        if act.type == "SPLIT":
+            end = add_business_days(ex_d, 1)
+            if start <= t_plus_1 <= end:
+                return "BLACKOUT_SPLIT"
+        elif act.type == "XD":
+            if start <= t_plus_1 <= ex_d:
+                xd_hit = True
+
+    return "BLACKOUT_XD" if xd_hit else None
+
+
+def merge_corporate_actions(
+    db_actions: Sequence[CorporateActionEvent],
+    yf_actions: Sequence[CorporateActionEvent],
+) -> list[CorporateActionEvent]:
+    """Merge DB and yfinance corporate actions so MANUAL rows always take precedence."""
+    merged: dict[tuple[str, CorporateActionType], CorporateActionEvent] = {}
+    for act in db_actions:
+        merged[(act.ex_date, act.type)] = act
+
+    for act in yf_actions:
+        key = (act.ex_date, act.type)
+        existing = merged.get(key)
+        if existing is None or existing.source != "MANUAL":
+            merged[key] = CorporateActionEvent(
+                type=act.type,
+                ex_date=act.ex_date,
+                detail=act.detail,
+                raw_drop_amount=act.raw_drop_amount,
+                split_factor=act.split_factor,
+                source="YFINANCE",
+            )
+
+    return sorted(merged.values(), key=lambda a: (a.ex_date, a.type))
 
 
 def evaluate_corporate_action_guard(

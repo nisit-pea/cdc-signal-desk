@@ -1,32 +1,22 @@
-"""GitHub Actions Daily EOD Runner (Preheating 400 bars -> PostgreSQL / SQLite Upsert).
+"""GitHub Actions Daily EOD Runner (5Y History -> Phase 1 Enriched DB Upsert).
 
 Strictly Web-Only Decision Support (.antigravityrules Section 1):
-- Pure read / analyze / persist daily EOD signal pipeline (no trade execution or push hooks).
-- Single source of truth: delegates ALL math to `engine.indicators`, `engine.divergence`,
-  `engine.state_machine`, and `engine.market_rules` (zero duplicate formulas, zero drift).
+- Pure read / analyze / persist daily EOD signal pipeline (no real-money execution).
+- Single source of truth: delegates math to `engine.indicators`, `engine.divergence`,
+  `engine.state_machine`, `engine.market_rules`, `engine.regime`, `engine.stage_weekly`.
 
-PostgreSQL Tables Supported (`--sink postgres`, default when DATABASE_URL is set):
+PostgreSQL Tables Supported (`--sink postgres`):
 - Reads:  `user_settings`, `watchlist_symbols`, `corporate_actions`
-- Writes: `daily_ohlcv`, `indicator_states`, `signals_log`
-
-Usage examples:
-  # GitHub Actions daily run (matches `python -m engine.run_pipeline SET` or `US`)
-  python -m engine.run_pipeline SET
-  python -m engine.run_pipeline US
-
-  # Explicit flags (PostgreSQL + yfinance, preheated 400 closed daily bars)
-  python -m engine.run_pipeline --market ALL --source yfinance --sink postgres --bars 400
-
-  # Offline deterministic dry-run into local SQLite + JSON snapshot
-  python -m engine.run_pipeline --source sample --sink sqlite --db-path data/cdc_signals.db
+- Writes: `corporate_actions`, `daily_ohlcv`, `indicator_states`, `signals_log`
 """
 
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -36,12 +26,13 @@ from typing import Any, Literal, Optional, Sequence
 from .divergence import DivergenceConfig, DivergenceEvent, detect_non_repainting_divergences
 from .indicators import (
     MIN_PREHEAT_BARS,
-    RECOMMENDED_PREHEAT_BARS,
+    PHASE1_MAX_HISTORY_BARS,
     ComputedBar,
     OHLCVBar,
     compute_indicators,
 )
 from .market_rules import (
+    CRYPTO_TICK_SIZE,
     CorporateActionEvent,
     CorporateActionGuardStatus,
     MarketCode,
@@ -49,8 +40,16 @@ from .market_rules import (
     calculate_position_size,
     compute_raw_atr_stop,
     evaluate_corporate_action_guard,
-    get_board_lot_size,
+    evaluate_entry_blackout,
     get_tick_size,
+    merge_corporate_actions,
+)
+from .regime import RegimeConfig, RegimeLabel, RegimePoint, compute_regime_series
+from .stage_weekly import (
+    WeeklyStageConfig,
+    WeeklyStagePoint,
+    WeeklySubstage,
+    compute_weekly_stage_series,
 )
 from .state_machine import (
     BuyTriggerMode,
@@ -59,15 +58,32 @@ from .state_machine import (
     run_role_based_state_machine,
 )
 
+MarketFilter = Literal["ALL", "SET", "US", "CRYPTO"]
+SignalDirection = Literal["LONG", "SHORT", "NEUTRAL"]
+GateStatus = Literal[
+    "PASS",
+    "CHOP_GATED",
+    "STAGE_VETO",
+    "BLACKOUT_XD",
+    "BLACKOUT_SPLIT",
+    "INSUFFICIENT_HISTORY",
+]
+
+_LONG_ENTRY_TYPES = frozenset({"BUY_SIGNAL", "FIRST_GREEN_BUY", "RE_ENTRY"})
+_DEFAULT_HISTORY_PERIOD = "5y"
+
 
 @dataclass(frozen=True, slots=True)
 class WatchlistSymbol:
-    """Tracked SET or US symbol definition."""
+    """Tracked SET, US, CRYPTO, or INDEX symbol definition."""
 
     symbol: str
-    market: MarketCode
+    market: MarketCode  # Execution/calendar market (SET | US | CRYPTO)
     currency: Literal["THB", "USD"]
     yahoo_ticker: str
+    is_tradable: bool = True
+    qty_step: Optional[float] = None
+    is_index: bool = False
 
 
 DEFAULT_WATCHLIST: tuple[WatchlistSymbol, ...] = (
@@ -91,12 +107,83 @@ DEFAULT_WATCHLIST: tuple[WatchlistSymbol, ...] = (
     WatchlistSymbol("AVGO", "US", "USD", "AVGO"),
     WatchlistSymbol("TSLA", "US", "USD", "TSLA"),
     WatchlistSymbol("AMD", "US", "USD", "AMD"),
+    # Crypto (1D UTC closed bars)
+    WatchlistSymbol("BTC-USD", "CRYPTO", "USD", "BTC-USD"),
+    WatchlistSymbol("ETH-USD", "CRYPTO", "USD", "ETH-USD"),
 )
 
 
 @dataclass(frozen=True, slots=True)
+class PipelineSettings:
+    """Full strategy, capital, fee (1-way), WHT, and slippage settings from DB."""
+
+    role_config: RoleMachineConfig = field(default_factory=RoleMachineConfig)
+    div_config: DivergenceConfig = field(default_factory=DivergenceConfig)
+    set_capital_thb: float = 1_000_000.0
+    us_capital_usd: float = 10_000.0
+    crypto_capital_usd: float = 10_000.0
+    usd_thb_rate: float = 34.5
+    risk_per_trade_pct: float = 1.5
+    max_position_pct: float = 20.0
+    set_commission_pct: float = 0.075
+    us_commission_pct: float = 0.15
+    crypto_commission_pct: float = 0.25
+    set_dividend_wht_pct: float = 10.0
+    us_dividend_wht_pct: float = 15.0
+    slippage_bps_set: int = 5
+    slippage_bps_us: int = 5
+    slippage_bps_crypto: int = 10
+    round_set_lot: bool = True
+
+    def capital_for_market(self, market: MarketCode) -> float:
+        if market == "SET":
+            return self.set_capital_thb
+        if market == "CRYPTO":
+            return self.crypto_capital_usd
+        return self.us_capital_usd
+
+    def commission_pct_for_market(self, market: MarketCode) -> float:
+        if market == "SET":
+            return self.set_commission_pct
+        if market == "CRYPTO":
+            return self.crypto_commission_pct
+        return self.us_commission_pct
+
+    def slippage_bps_for_market(self, market: MarketCode) -> int:
+        if market == "SET":
+            return self.slippage_bps_set
+        if market == "CRYPTO":
+            return self.slippage_bps_crypto
+        return self.slippage_bps_us
+
+
+@dataclass(frozen=True, slots=True)
+class EnrichedSignalLogRow:
+    """Phase 1 enriched signal record ready for `signals_log` upsert."""
+
+    symbol: str
+    trade_date: str
+    signal_type: str
+    cdc_zone: str
+    trigger_price: float
+    suggested_stop_loss: Optional[float]
+    rsi14: float
+    atr14: float
+    notes: str
+    direction: SignalDirection
+    is_executable: bool
+    block_reason: Optional[str]
+    weekly_stage: Optional[int]
+    weekly_substage: Optional[WeeklySubstage]
+    stage_size_mult: Optional[float]
+    regime_label: Optional[RegimeLabel]
+    chop14: Optional[float]
+    er20: Optional[float]
+
+
+@dataclass(frozen=True, slots=True)
 class PipelineSignalRecord:
-    """Flattened EOD signal record persisted to SQLite / JSON."""
+    """Flattened EOD signal record persisted to PostgreSQL / SQLite / JSON."""
 
     symbol: str
     market: MarketCode
@@ -124,8 +211,8 @@ class PipelineSignalRecord:
     raw_atr_stop: float
     adj_atr_stop: float
     tick_size: float
-    board_lot: int
-    recommended_shares: int
+    board_lot: int | float
+    recommended_shares: int | float
     position_value: float
     actual_risk_amount: float
     bull_div_memory_active: bool
@@ -137,6 +224,31 @@ class PipelineSignalRecord:
     corp_action_badge: Optional[str]
     summary_th: str
     updated_at_utc: str
+    # Phase 1 fields
+    chop14: Optional[float] = None
+    er20: Optional[float] = None
+    is_squeeze: Optional[bool] = None
+    regime_label: Optional[RegimeLabel] = None
+    weekly_bar_date: Optional[str] = None
+    weekly_stage: Optional[int] = None
+    weekly_substage: Optional[WeeklySubstage] = None
+    ema30_w: Optional[float] = None
+    ema30_slope_pct: Optional[float] = None
+    dist_from_ma30_pct: Optional[float] = None
+    s3_support_floor: Optional[float] = None
+    intraweek_floor_breach: bool = False
+    vol_ratio_w: Optional[float] = None
+    stage_size_mult_long: Optional[float] = None
+    stage_size_mult_short_study: Optional[float] = None
+    gate_status: Optional[GateStatus] = None
+
+
+def _clamp_numeric(
+    val: Optional[float], lo: float, hi: float, digits: int
+) -> Optional[float]:
+    if val is None or not math.isfinite(val):
+        return None
+    return round(min(hi, max(lo, float(val))), digits)
 
 
 def to_yahoo_ticker(symbol: str, market: str) -> str:
@@ -147,32 +259,227 @@ def to_yahoo_ticker(symbol: str, market: str) -> str:
     return clean
 
 
-def _market_is_still_open_utc(market: str, now_utc: datetime) -> bool:
-    """Heuristic check to drop an unclosed intraday bar if cron triggers mid-session.
+def resolve_symbol_calendar(
+    symbol: str, db_market: str, currency: str = "USD"
+) -> tuple[MarketCode, Literal["THB", "USD"], bool]:
+    """Map DB market (`SET`/`US`/`CRYPTO`/`INDEX`) to execution calendar & currency."""
+    mkt = db_market.strip().upper()
+    sym = symbol.strip().upper()
+    curr = currency.strip().upper()
+    if mkt == "CRYPTO":
+        return "CRYPTO", "USD", False
+    if mkt == "SET":
+        return "SET", "THB", False
+    if mkt == "INDEX":
+        if sym.endswith(".BK") or curr == "THB":
+            return "SET", "THB", True
+        return "US", "USD", True
+    return "US", "USD", False
 
-    - SET regular close: 16:30 ICT = 09:30 UTC (Mon-Fri)
-    - US regular close:  16:00 ET  ~ 21:00 UTC (Mon-Fri, conservative standard time)
+
+def _market_is_still_open_utc(market: str, now_utc: datetime) -> bool:
+    """Return True if today's UTC bar should be considered unclosed.
+
+    - CRYPTO (24/7): Always True (today's UTC bar closes only at next 00:00 UTC).
+    - SET close: 16:30 ICT = 09:30 UTC (Mon-Fri, guard until 09:45 UTC).
+    - US close:  16:00 ET  ~ 21:00 UTC (Mon-Fri, conservative EST guard until 21:15 UTC).
     """
+    mkt = market.strip().upper()
+    if mkt == "CRYPTO":
+        return True
     if now_utc.weekday() >= 5:
         return False
-    if market == "SET":
+    if mkt == "SET":
         return (now_utc.hour, now_utc.minute) < (9, 45)
     return (now_utc.hour, now_utc.minute) < (21, 15)
+
+
+def should_drop_unclosed_bar(
+    trade_date_iso: str, market: str, now_utc: datetime
+) -> bool:
+    """Closed-bar guard: drop unclosed today/future bars (CRYPTO always drops >= today UTC)."""
+    today_iso = now_utc.date().isoformat()
+    mkt = market.strip().upper()
+    if mkt == "CRYPTO":
+        return trade_date_iso >= today_iso
+    if _market_is_still_open_utc(mkt, now_utc):
+        return trade_date_iso >= today_iso
+    return trade_date_iso > today_iso
+
+
+def evaluate_long_gate_status(
+    trade_date: str,
+    market: MarketCode,
+    regime_pt: Optional[RegimePoint],
+    stage_pt: Optional[WeeklyStagePoint],
+    corporate_actions: Sequence[CorporateActionEvent],
+) -> GateStatus:
+    """Evaluate combined Phase 1 long-entry gate status (matches DB CHECK values)."""
+    if (
+        stage_pt is None
+        or stage_pt.weekly_stage is None
+        or stage_pt.stage_size_mult_long is None
+        or regime_pt is None
+        or regime_pt.regime_label is None
+    ):
+        return "INSUFFICIENT_HISTORY"
+
+    blackout = evaluate_entry_blackout(trade_date, corporate_actions, market)
+    if blackout is not None:
+        return blackout
+
+    if stage_pt.stage_size_mult_long <= 0.0:
+        return "STAGE_VETO"
+
+    if regime_pt.regime_label == "CHOP":
+        return "CHOP_GATED"
+
+    return "PASS"
+
+
+def _short_study_block_reason(
+    is_tradable: bool,
+    regime_pt: Optional[RegimePoint],
+    stage_pt: Optional[WeeklyStagePoint],
+) -> str:
+    if not is_tradable:
+        return "NON_TRADABLE"
+    if (
+        stage_pt is None
+        or stage_pt.weekly_stage is None
+        or stage_pt.stage_size_mult_short_study is None
+        or regime_pt is None
+        or regime_pt.regime_label is None
+    ):
+        return "STUDY_ONLY:INSUFFICIENT_HISTORY"
+    if stage_pt.stage_size_mult_short_study <= 0.0:
+        return "STUDY_ONLY:STAGE_VETO"
+    if regime_pt.regime_label == "CHOP":
+        return "STUDY_ONLY:CHOP_GATED"
+    return "STUDY_ONLY"
+
+
+def build_signal_log_rows(
+    symbol: str,
+    market: MarketCode,
+    is_tradable: bool,
+    snapshot: RoleMachineSnapshot,
+    regime_series: Sequence[RegimePoint],
+    stage_series: Sequence[WeeklyStagePoint],
+    corporate_actions: Sequence[CorporateActionEvent],
+    *,
+    tail_limit: int = 100,
+) -> list[EnrichedSignalLogRow]:
+    """Build enriched `signals_log` rows plus companion `FIRST_RED_SHORT_STUDY` records."""
+    if not snapshot.signals_log:
+        return []
+
+    regime_by_date = {r.time: r for r in regime_series}
+    stage_by_date = {s.time: s for s in stage_series}
+    actions_for_gate: Sequence[CorporateActionEvent] = (
+        () if market == "CRYPTO" else corporate_actions
+    )
+    price_digits = 8 if market == "CRYPTO" else 4
+    atr_digits = 8 if market == "CRYPTO" else 6
+
+    dedup: dict[tuple[str, str], EnrichedSignalLogRow] = {}
+    for sig in snapshot.signals_log[-tail_limit:]:
+        r_pt = regime_by_date.get(sig.trade_date)
+        s_pt = stage_by_date.get(sig.trade_date)
+        gate = evaluate_long_gate_status(
+            sig.trade_date, market, r_pt, s_pt, actions_for_gate
+        )
+
+        w_stage = s_pt.weekly_stage if s_pt else None
+        w_sub = s_pt.weekly_substage if s_pt else None
+        long_mult = s_pt.stage_size_mult_long if s_pt else None
+        short_mult = s_pt.stage_size_mult_short_study if s_pt else None
+        r_label = r_pt.regime_label if r_pt else None
+        chop_val = r_pt.chop14 if r_pt else None
+        er_val = r_pt.er20 if r_pt else None
+
+        direction: SignalDirection
+        is_exec: bool
+        block_reason: Optional[str]
+        if sig.signal_type in _LONG_ENTRY_TYPES:
+            direction = "LONG"
+            if not is_tradable:
+                is_exec, block_reason = False, "NON_TRADABLE"
+            elif gate != "PASS":
+                is_exec, block_reason = False, gate
+            else:
+                is_exec, block_reason = True, None
+        elif sig.signal_type == "EXIT_SIGNAL":
+            direction = "LONG"
+            # Exits on tradable symbols are never blocked by blackout/veto/chop
+            if not is_tradable:
+                is_exec, block_reason = False, "NON_TRADABLE"
+            else:
+                is_exec, block_reason = True, None
+        else:
+            direction = "NEUTRAL"
+            is_exec, block_reason = False, "CAUTION_ONLY"
+
+        dedup[(sig.trade_date, sig.signal_type)] = EnrichedSignalLogRow(
+            symbol=symbol,
+            trade_date=sig.trade_date,
+            signal_type=sig.signal_type,
+            cdc_zone=sig.cdc_zone.upper(),
+            trigger_price=round(sig.trigger_price, price_digits),
+            suggested_stop_loss=(
+                round(sig.suggested_stop_loss, price_digits)
+                if sig.suggested_stop_loss is not None
+                else None
+            ),
+            rsi14=round(sig.rsi14, 4),
+            atr14=round(sig.atr14, atr_digits),
+            notes=sig.notes,
+            direction=direction,
+            is_executable=is_exec,
+            block_reason=block_reason,
+            weekly_stage=w_stage,
+            weekly_substage=w_sub,
+            stage_size_mult=long_mult,
+            regime_label=r_label,
+            chop14=chop_val,
+            er20=er_val,
+        )
+
+        if sig.signal_type == "EXIT_SIGNAL":
+            dedup[(sig.trade_date, "FIRST_RED_SHORT_STUDY")] = EnrichedSignalLogRow(
+                symbol=symbol,
+                trade_date=sig.trade_date,
+                signal_type="FIRST_RED_SHORT_STUDY",
+                cdc_zone=sig.cdc_zone.upper(),
+                trigger_price=round(sig.trigger_price, price_digits),
+                suggested_stop_loss=None,
+                rsi14=round(sig.rsi14, 4),
+                atr14=round(sig.atr14, atr_digits),
+                notes="First Red — บันทึกศึกษาฝั่ง Short (Study-Only, ไม่ส่งออเดอร์)",
+                direction="SHORT",
+                is_executable=False,
+                block_reason=_short_study_block_reason(is_tradable, r_pt, s_pt),
+                weekly_stage=w_stage,
+                weekly_substage=w_sub,
+                stage_size_mult=short_mult,
+                regime_label=r_label,
+                chop14=chop_val,
+                er20=er_val,
+            )
+
+    return [dedup[k] for k in sorted(dedup.keys())]
 
 
 def fetch_ohlcv_yfinance(
     symbol: str,
     market: str,
     *,
-    period: str = "2y",
-    preheat_bars: int = RECOMMENDED_PREHEAT_BARS,
+    period: str = _DEFAULT_HISTORY_PERIOD,
+    preheat_bars: int = PHASE1_MAX_HISTORY_BARS,
     drop_unclosed_today: bool = True,
+    now_utc: Optional[datetime] = None,
 ) -> tuple[list[OHLCVBar], list[CorporateActionEvent]]:
-    """Fetch ~2y daily OHLCV via `yfinance` with `auto_adjust=False` and trim to 400 bars.
-
-    Preserves BOTH raw market OHLC (`open/high/low/close`) AND corporate-action adjusted
-    OHLC (`adj_*`) scaled by `Adj Close / Close`, plus dividend/split events when present.
-    """
+    """Fetch 5y daily OHLCV via `yfinance` (`auto_adjust=False`) with closed-bar guard."""
     try:
         import pandas as pd  # type: ignore[import-not-found]
         import yfinance as yf  # type: ignore[import-not-found]
@@ -182,7 +489,8 @@ def fetch_ohlcv_yfinance(
             "Install via virtual env: pip install -r engine/requirements.txt"
         ) from exc
 
-    yahoo_sym = to_yahoo_ticker(symbol, market)
+    mkt = market.strip().upper()
+    yahoo_sym = to_yahoo_ticker(symbol, mkt)
     raw = yf.download(
         yahoo_sym,
         period=period,
@@ -207,86 +515,95 @@ def fetch_ohlcv_yfinance(
         return [], []
 
     df = df.sort_index()
-    now_utc = datetime.now(timezone.utc)
-    today_iso = now_utc.date().isoformat()
-    skip_today = drop_unclosed_today and _market_is_still_open_utc(market, now_utc)
+    ref_utc = now_utc or datetime.now(timezone.utc)
 
     dedup: dict[str, OHLCVBar] = {}
-    for idx, row in df.iterrows():
+    for idx, o, h, lo, c, ac, vol in zip(
+        df.index,
+        df["Open"].to_numpy(dtype=float),
+        df["High"].to_numpy(dtype=float),
+        df["Low"].to_numpy(dtype=float),
+        df["Close"].to_numpy(dtype=float),
+        df["Adj Close"].to_numpy(dtype=float),
+        df["Volume"].to_numpy(dtype=float),
+    ):
         trade_d = pd.Timestamp(idx).date().isoformat()
-        if skip_today and trade_d == today_iso:
+        if drop_unclosed_today and should_drop_unclosed_bar(trade_d, mkt, ref_utc):
+            continue
+        if not (math.isfinite(c) and math.isfinite(ac) and c > 0.0 and ac > 0.0):
             continue
 
-        raw_o = float(row["Open"])
-        raw_h = float(row["High"])
-        raw_l = float(row["Low"])
-        raw_c = float(row["Close"])
-        adj_c = float(row["Adj Close"])
-        adj_ratio = adj_c / raw_c
-
+        adj_ratio = ac / c
+        safe_vol = max(0.0, float(vol)) if math.isfinite(vol) else 0.0
         dedup[trade_d] = OHLCVBar(
             time=trade_d,
-            open=raw_o,
-            high=raw_h,
-            low=raw_l,
-            close=raw_c,
-            adj_open=raw_o * adj_ratio,
-            adj_high=raw_h * adj_ratio,
-            adj_low=raw_l * adj_ratio,
-            adj_close=adj_c,
-            volume=int(row["Volume"]) if pd.notna(row["Volume"]) else 0,
+            open=float(o),
+            high=float(h),
+            low=float(lo),
+            close=float(c),
+            adj_open=float(o) * adj_ratio,
+            adj_high=float(h) * adj_ratio,
+            adj_low=float(lo) * adj_ratio,
+            adj_close=float(ac),
+            volume=round(safe_vol, 4),
         )
 
     sorted_bars = [dedup[k] for k in sorted(dedup.keys())]
     if len(sorted_bars) > preheat_bars:
         sorted_bars = sorted_bars[-preheat_bars:]
 
-    # Best-effort corporate action metadata from yfinance actions
+    if not sorted_bars or mkt == "CRYPTO" or yahoo_sym.startswith("^"):
+        return sorted_bars, []
+
+    min_bar_date = sorted_bars[0].time
     actions: list[CorporateActionEvent] = []
     try:
-        ticker_obj = yf.Ticker(yahoo_sym)
-        act_df = ticker_obj.actions
+        act_df = yf.Ticker(yahoo_sym).actions
         if act_df is not None and not act_df.empty:
-            currency_sym = "฿" if market == "SET" else "$"
-            for idx, arow in act_df.tail(10).iterrows():
+            currency_sym = "฿" if mkt == "SET" else "$"
+            for idx, arow in act_df.iterrows():
                 ex_iso = pd.Timestamp(idx).date().isoformat()
+                if ex_iso < min_bar_date:
+                    continue
                 div_val = float(arow.get("Dividends", 0.0) or 0.0)
                 split_val = float(arow.get("Stock Splits", 0.0) or 0.0)
-                if div_val > 0.0:
+                if math.isfinite(div_val) and div_val > 0.0:
                     actions.append(
                         CorporateActionEvent(
                             type="XD",
                             ex_date=ex_iso,
                             detail=f"{currency_sym}{div_val:.2f}/sh",
-                            raw_drop_amount=div_val,
+                            raw_drop_amount=round(div_val, 4),
+                            source="YFINANCE",
                         )
                     )
-                if split_val > 0.0:
+                if math.isfinite(split_val) and split_val > 0.0:
                     actions.append(
                         CorporateActionEvent(
                             type="SPLIT",
                             ex_date=ex_iso,
                             detail=f"{split_val:g}:1",
-                            split_factor=split_val,
+                            split_factor=round(split_val, 4),
+                            source="YFINANCE",
                         )
                     )
-    except Exception:
-        # Corporate actions from DB (`corporate_actions` table) remain authoritative
-        pass
+    except Exception as exc:
+        print(f"  [WARN] {symbol}: corporate actions fetch skipped ({exc})", file=sys.stderr)
 
     return sorted_bars, actions
 
 
 def _generate_sample_bars(
     item: WatchlistSymbol,
-    preheat_bars: int = RECOMMENDED_PREHEAT_BARS,
+    preheat_bars: int = PHASE1_MAX_HISTORY_BARS,
     end_date_iso: Optional[str] = None,
 ) -> tuple[list[OHLCVBar], list[CorporateActionEvent]]:
-    """Deterministic 400-bar sample generator for offline CI & dry-run verification."""
+    """Deterministic multi-year sample generator for offline CI & dry-run verification."""
     cursor = date.fromisoformat(end_date_iso) if end_date_iso else date.today()
+    is_crypto = item.market == "CRYPTO"
     dates: list[str] = []
     while len(dates) < preheat_bars:
-        if cursor.weekday() < 5:
+        if is_crypto or cursor.weekday() < 5:
             dates.append(cursor.isoformat())
         cursor -= timedelta(days=1)
     dates.reverse()
@@ -317,26 +634,37 @@ def _generate_sample_bars(
         "AVGO": 218.0,
         "TSLA": 288.0,
         "AMD": 158.0,
+        "BTC-USD": 65_000.0,
+        "ETH-USD": 3_200.0,
     }
     price = base_map.get(item.symbol, 50.0)
-    vol_pct = 0.012 if item.market == "SET" else 0.016
+    vol_pct = 0.024 if is_crypto else (0.012 if item.market == "SET" else 0.016)
+    min_px = CRYPTO_TICK_SIZE if is_crypto else 1.0
 
     bars: list[OHLCVBar] = []
     for i, d_str in enumerate(dates):
-        regime = 0.0006 if (i // 55) % 2 == 0 else -0.0004
+        regime = 0.0007 if (i // 75) % 2 == 0 else -0.0004
         ret = regime + (rand_unit() - 0.5) * vol_pct * 2.0
-        adj_close = max(1.0, price * (1.0 + ret))
+        adj_close = max(min_px, price * (1.0 + ret))
         adj_open = price + (adj_close - price) * (0.2 + rand_unit() * 0.25)
         body_hi = max(adj_open, adj_close)
         body_lo = min(adj_open, adj_close)
         adj_high = body_hi * (1.0 + rand_unit() * vol_pct * 0.8)
-        adj_low = max(0.5, body_lo * (1.0 - rand_unit() * vol_pct * 0.8))
+        adj_low = max(min_px, body_lo * (1.0 - rand_unit() * vol_pct * 0.8))
 
-        tick = get_tick_size(adj_close, item.market)
-        raw_close = max(tick, round(round(adj_close / tick) * tick, 2))
-        raw_open = max(tick, round(round(adj_open / tick) * tick, 2))
-        raw_high = max(raw_open, raw_close, round(round(adj_high / tick) * tick, 2))
-        raw_low = min(raw_open, raw_close, max(tick, round(round(adj_low / tick) * tick, 2)))
+        if is_crypto:
+            raw_open = round(adj_open, 8)
+            raw_high = round(adj_high, 8)
+            raw_low = round(adj_low, 8)
+            raw_close = round(adj_close, 8)
+            adj_digits = 8
+        else:
+            tick = get_tick_size(adj_close, item.market)
+            raw_close = max(tick, round(round(adj_close / tick) * tick, 2))
+            raw_open = max(tick, round(round(adj_open / tick) * tick, 2))
+            raw_high = max(raw_open, raw_close, round(round(adj_high / tick) * tick, 2))
+            raw_low = min(raw_open, raw_close, max(tick, round(round(adj_low / tick) * tick, 2)))
+            adj_digits = 4
 
         bars.append(
             OHLCVBar(
@@ -345,20 +673,22 @@ def _generate_sample_bars(
                 high=raw_high,
                 low=raw_low,
                 close=raw_close,
-                adj_open=round(adj_open, 4),
-                adj_high=round(adj_high, 4),
-                adj_low=round(adj_low, 4),
-                adj_close=round(adj_close, 4),
+                adj_open=round(adj_open, adj_digits),
+                adj_high=round(adj_high, adj_digits),
+                adj_low=round(adj_low, adj_digits),
+                adj_close=round(adj_close, adj_digits),
                 volume=int(5_000_000 * (0.6 + rand_unit() * 0.9)),
             )
         )
         price = adj_close
 
     actions: list[CorporateActionEvent] = []
-    if item.symbol == "ADVANC":
+    if not is_crypto and item.symbol == "ADVANC":
         ex_d = (date.fromisoformat(dates[-1]) + timedelta(days=7)).isoformat()
-        actions.append(CorporateActionEvent(type="XD", ex_date=ex_d, detail="฿4.80/sh"))
-    elif item.symbol == "CPALL":
+        actions.append(
+            CorporateActionEvent(type="XD", ex_date=ex_d, detail="฿4.80/sh", raw_drop_amount=4.8)
+        )
+    elif not is_crypto and item.symbol == "CPALL":
         actions.append(
             CorporateActionEvent(
                 type="XD", ex_date=dates[-1], detail="฿2.50/sh", raw_drop_amount=2.5
@@ -368,25 +698,40 @@ def _generate_sample_bars(
     return bars, actions
 
 
-def evaluate_symbol(
+def evaluate_symbol_phase1(
     item: WatchlistSymbol,
     bars: Sequence[OHLCVBar],
     corporate_actions: Sequence[CorporateActionEvent],
     *,
     set_capital_thb: float = 1_000_000.0,
-    us_capital_usd: float = 50_000.0,
+    us_capital_usd: float = 10_000.0,
+    crypto_capital_usd: float = 10_000.0,
     risk_per_trade_pct: float = 1.5,
     max_position_pct: float = 20.0,
+    round_set_lot: bool = True,
     div_config: Optional[DivergenceConfig] = None,
     role_config: Optional[RoleMachineConfig] = None,
-) -> tuple[PipelineSignalRecord, RoleMachineSnapshot, list[DivergenceEvent]]:
-    """Run full zero-drift pipeline for a single symbol (enforcing >= 250 preheated bars)."""
+    regime_config: Optional[RegimeConfig] = None,
+    stage_config: Optional[WeeklyStageConfig] = None,
+) -> tuple[
+    PipelineSignalRecord,
+    RoleMachineSnapshot,
+    list[DivergenceEvent],
+    list[RegimePoint],
+    list[WeeklyStagePoint],
+]:
+    """Run full zero-drift baseline + Phase 1 pipeline for a single symbol."""
     if len(bars) < MIN_PREHEAT_BARS:
         raise ValueError(
             f"{item.symbol}: requires >= {MIN_PREHEAT_BARS} preheated daily bars, got {len(bars)}"
         )
 
     r_cfg = role_config or RoleMachineConfig()
+    is_crypto = item.market == "CRYPTO"
+    min_floor = CRYPTO_TICK_SIZE if is_crypto else 0.01
+    price_digits = 8 if is_crypto else 4
+    ind_digits = 8 if is_crypto else 6
+
     computed: list[ComputedBar] = compute_indicators(
         bars,
         ema_fast_period=12,
@@ -394,9 +739,11 @@ def evaluate_symbol(
         rsi_period=14,
         atr_period=14,
         atr_multiplier=r_cfg.atr_multiplier,
+        min_stop_floor=min_floor,
     )
     divergences = detect_non_repainting_divergences(computed, div_config or DivergenceConfig())
-    ex_date_set = {a.ex_date for a in corporate_actions}
+    active_actions: Sequence[CorporateActionEvent] = () if is_crypto else corporate_actions
+    ex_date_set = {a.ex_date for a in active_actions}
     role_snapshot = run_role_based_state_machine(
         computed,
         divergences,
@@ -405,8 +752,13 @@ def evaluate_symbol(
         ex_dates=ex_date_set,
     )
 
+    regime_series = compute_regime_series(bars, regime_config)
+    stage_series = compute_weekly_stage_series(bars, item.market, stage_config)
+
     latest = computed[-1]
     prev = computed[-2] if len(computed) >= 2 else latest
+    latest_regime = regime_series[-1]
+    latest_stage = stage_series[-1]
 
     zone_streak = 1
     for i in range(len(computed) - 2, -1, -1):
@@ -416,7 +768,7 @@ def evaluate_symbol(
             break
 
     eff_atr = latest.atr if latest.atr is not None else latest.adj_close * 0.025
-    adj_stop = max(0.01, latest.adj_close - eff_atr * role_snapshot.effective_atr_multiplier)
+    adj_stop = max(min_floor, latest.adj_close - eff_atr * role_snapshot.effective_atr_multiplier)
     raw_stop = compute_raw_atr_stop(
         raw_close=latest.close,
         adj_close=latest.adj_close,
@@ -427,14 +779,18 @@ def evaluate_symbol(
 
     guard: CorporateActionGuardStatus = evaluate_corporate_action_guard(
         latest_date=latest.time,
-        actions=corporate_actions,
+        actions=active_actions,
         raw_close=latest.close,
         raw_stop_loss=raw_stop,
         adj_close=latest.adj_close,
         adj_stop_loss=adj_stop,
     )
 
-    capital = set_capital_thb if item.market == "SET" else us_capital_usd
+    capital = (
+        set_capital_thb
+        if item.market == "SET"
+        else (crypto_capital_usd if is_crypto else us_capital_usd)
+    )
     sizing: PositionSizingResult = calculate_position_size(
         raw_entry_price=latest.close,
         raw_stop_loss=raw_stop,
@@ -442,26 +798,31 @@ def evaluate_symbol(
         risk_per_trade_pct=risk_per_trade_pct,
         max_position_pct=max_position_pct,
         market=item.market,
-        enforce_set_lot=True,
-        scale_in_blocked=role_snapshot.scale_in_blocked,
+        enforce_set_lot=round_set_lot,
+        scale_in_blocked=role_snapshot.scale_in_blocked or not item.is_tradable,
+        qty_step=item.qty_step,
     )
 
     change_pct = ((latest.close - prev.close) / prev.close * 100.0) if prev.close > 0 else 0.0
+    gate = evaluate_long_gate_status(
+        latest.time, item.market, latest_regime, latest_stage, active_actions
+    )
     now_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
+    inv_low = role_snapshot.bull_div_memory.pivot_low_raw_price
     record = PipelineSignalRecord(
         symbol=item.symbol,
         market=item.market,
         currency=item.currency,
         as_of_date=latest.time,
         preheat_bars=len(computed),
-        raw_close=round(latest.close, 4),
-        adj_close=round(latest.adj_close, 4),
-        change_pct=round(change_pct, 4),
-        ema_fast=round(latest.ema_fast or 0.0, 6),
-        ema_slow=round(latest.ema_slow or 0.0, 6),
-        wilder_rsi=round(latest.rsi or 50.0, 4),
-        wilder_atr=round(eff_atr, 6),
+        raw_close=round(latest.close, price_digits),
+        adj_close=round(latest.adj_close, price_digits),
+        change_pct=_clamp_numeric(change_pct, -999_999.9999, 999_999.9999, 4) or 0.0,
+        ema_fast=round(latest.ema_fast or 0.0, ind_digits),
+        ema_slow=round(latest.ema_slow or 0.0, ind_digits),
+        wilder_rsi=round(latest.rsi if latest.rsi is not None else 50.0, 4),
+        wilder_atr=round(eff_atr, ind_digits),
         cdc_zone=latest.zone.upper(),
         zone_streak=zone_streak,
         is_first_green=latest.is_first_green,
@@ -474,14 +835,14 @@ def evaluate_symbol(
         scale_in_blocked=role_snapshot.scale_in_blocked,
         effective_atr_multiplier=role_snapshot.effective_atr_multiplier,
         raw_atr_stop=raw_stop,
-        adj_atr_stop=round(adj_stop, 4),
+        adj_atr_stop=round(adj_stop, price_digits),
         tick_size=get_tick_size(latest.close, item.market),
-        board_lot=get_board_lot_size(latest.close, item.market),
+        board_lot=sizing.board_lot,
         recommended_shares=sizing.recommended_shares,
         position_value=sizing.position_value,
         actual_risk_amount=sizing.actual_risk_amount,
         bull_div_memory_active=role_snapshot.bull_div_memory.active,
-        bull_div_invalidation_low=role_snapshot.bull_div_memory.pivot_low_raw_price,
+        bull_div_invalidation_low=(round(inv_low, price_digits) if inv_low is not None else None),
         memory_bars_remaining=role_snapshot.bull_div_memory.memory_bars_remaining,
         corp_action_flagged_14d=guard.flagged_within_14_days,
         corp_action_ex_date_today=guard.is_ex_date_today,
@@ -489,13 +850,65 @@ def evaluate_symbol(
         corp_action_badge=guard.badge_text,
         summary_th=role_snapshot.summary_th,
         updated_at_utc=now_utc,
+        chop14=latest_regime.chop14,
+        er20=latest_regime.er20,
+        is_squeeze=latest_regime.is_squeeze,
+        regime_label=latest_regime.regime_label,
+        weekly_bar_date=latest_stage.weekly_bar_date,
+        weekly_stage=latest_stage.weekly_stage,
+        weekly_substage=latest_stage.weekly_substage,
+        ema30_w=latest_stage.ema30_w,
+        ema30_slope_pct=_clamp_numeric(
+            latest_stage.ema30_slope_pct, -999_999.9999, 999_999.9999, 4
+        ),
+        dist_from_ma30_pct=_clamp_numeric(
+            latest_stage.dist_from_ma30_pct, -999_999.9999, 999_999.9999, 4
+        ),
+        s3_support_floor=latest_stage.s3_support_floor,
+        intraweek_floor_breach=bool(latest_stage.intraweek_floor_breach),
+        vol_ratio_w=_clamp_numeric(latest_stage.vol_ratio_w, 0.0, 999_999.9999, 4),
+        stage_size_mult_long=latest_stage.stage_size_mult_long,
+        stage_size_mult_short_study=latest_stage.stage_size_mult_short_study,
+        gate_status=gate,
     )
-    return record, role_snapshot, divergences
+    return record, role_snapshot, divergences, regime_series, stage_series
+
+
+def evaluate_symbol(
+    item: WatchlistSymbol,
+    bars: Sequence[OHLCVBar],
+    corporate_actions: Sequence[CorporateActionEvent],
+    *,
+    set_capital_thb: float = 1_000_000.0,
+    us_capital_usd: float = 10_000.0,
+    crypto_capital_usd: float = 10_000.0,
+    risk_per_trade_pct: float = 1.5,
+    max_position_pct: float = 20.0,
+    round_set_lot: bool = True,
+    div_config: Optional[DivergenceConfig] = None,
+    role_config: Optional[RoleMachineConfig] = None,
+) -> tuple[PipelineSignalRecord, RoleMachineSnapshot, list[DivergenceEvent]]:
+    """Backward-compatible 3-tuple wrapper around `evaluate_symbol_phase1`."""
+    rec, snapshot, divs, _, _ = evaluate_symbol_phase1(
+        item,
+        bars,
+        corporate_actions,
+        set_capital_thb=set_capital_thb,
+        us_capital_usd=us_capital_usd,
+        crypto_capital_usd=crypto_capital_usd,
+        risk_per_trade_pct=risk_per_trade_pct,
+        max_position_pct=max_position_pct,
+        round_set_lot=round_set_lot,
+        div_config=div_config,
+        role_config=role_config,
+    )
+    return rec, snapshot, divs
 
 
 # ==============================================================================
-# PostgreSQL Helpers (psycopg2 + execute_values, matching DB schema contract)
+# PostgreSQL Helpers (psycopg2 + execute_values, matching Phase 1 schema)
 # ==============================================================================
+
 
 def _load_dotenv_if_available() -> None:
     try:
@@ -519,30 +932,46 @@ def get_postgres_conn():
             "psycopg2-binary is required for --sink postgres. "
             "Install via virtual env: pip install -r engine/requirements.txt"
         ) from exc
+    try:
+        import numpy as np  # type: ignore[import-not-found]
+        from psycopg2.extensions import adapt, register_adapter  # type: ignore[import-not-found]
+
+        register_adapter(np.float64, lambda v: adapt(float(v)))
+        register_adapter(np.float32, lambda v: adapt(float(v)))
+        register_adapter(np.int64, lambda v: adapt(int(v)))
+        register_adapter(np.int32, lambda v: adapt(int(v)))
+        register_adapter(np.bool_, lambda v: adapt(bool(v)))
+    except ImportError:
+        pass
     return psycopg2.connect(db_url)
 
 
-def load_pg_settings(cur: Any) -> tuple[RoleMachineConfig, DivergenceConfig]:
-    """Load strategy parameters from `user_settings (id = 1)` with safe tightening guard."""
+def load_pg_pipeline_settings(cur: Any) -> PipelineSettings:
+    """Load complete strategy, capital, fee (1-way), and slippage settings from `user_settings`."""
     cur.execute(
         """
         SELECT buy_trigger_mode, pivot_lbl, pivot_lbr, bull_memory_bars,
                use_rsi_zone_filter, atr_stop_multiplier, atr_caution_multiplier,
-               corp_action_guard_enabled
+               corp_action_guard_enabled,
+               set_capital_thb, us_capital_usd, crypto_capital_usd, usd_thb_rate,
+               risk_per_trade_pct, max_position_pct,
+               set_commission_pct, us_commission_pct, crypto_commission_pct,
+               set_dividend_wht_pct, us_dividend_wht_pct,
+               slippage_bps_set, slippage_bps_us, slippage_bps_crypto,
+               round_set_lot
         FROM user_settings
         WHERE id = 1
         """
     )
     row = cur.fetchone()
     if not row:
-        return RoleMachineConfig(), DivergenceConfig()
+        return PipelineSettings()
 
     raw_mode = str(row[0] or "CONSERVATIVE").upper()
     mode: BuyTriggerMode = "AGGRESSIVE" if raw_mode == "AGGRESSIVE" else "CONSERVATIVE"
     stop_mult = max(0.5, float(row[5]))
     caution_mult = max(0.5, float(row[6]))
     if caution_mult >= stop_mult:
-        # Enforce .antigravityrules: BEAR_CAUTION MUST tighten Trailing Stop
         adjusted = max(0.5, round(stop_mult * 0.65, 2))
         print(
             f"[WARN] user_settings atr_caution_multiplier ({caution_mult}) >= "
@@ -551,89 +980,178 @@ def load_pg_settings(cur: Any) -> tuple[RoleMachineConfig, DivergenceConfig]:
         )
         caution_mult = adjusted
 
-    role_cfg = RoleMachineConfig(
-        buy_trigger_mode=mode,
-        bull_memory_bars=max(1, int(row[3])),
-        atr_multiplier=stop_mult,
-        bear_caution_atr_multiplier=caution_mult,
-        corp_action_guard_enabled=bool(row[7]),
+    return PipelineSettings(
+        role_config=RoleMachineConfig(
+            buy_trigger_mode=mode,
+            bull_memory_bars=max(1, int(row[3])),
+            atr_multiplier=stop_mult,
+            bear_caution_atr_multiplier=caution_mult,
+            corp_action_guard_enabled=bool(row[7]),
+        ),
+        div_config=DivergenceConfig(
+            pivot_left=max(2, int(row[1])),
+            pivot_right=max(2, int(row[2])),
+            enable_rsi_zone_filter=bool(row[4]),
+        ),
+        set_capital_thb=float(row[8]),
+        us_capital_usd=float(row[9]),
+        crypto_capital_usd=float(row[10]),
+        usd_thb_rate=float(row[11]),
+        risk_per_trade_pct=float(row[12]),
+        max_position_pct=float(row[13]),
+        set_commission_pct=float(row[14]),
+        us_commission_pct=float(row[15]),
+        crypto_commission_pct=float(row[16]),
+        set_dividend_wht_pct=float(row[17]),
+        us_dividend_wht_pct=float(row[18]),
+        slippage_bps_set=int(row[19]),
+        slippage_bps_us=int(row[20]),
+        slippage_bps_crypto=int(row[21]),
+        round_set_lot=bool(row[22]),
     )
-    div_cfg = DivergenceConfig(
-        pivot_left=max(2, int(row[1])),
-        pivot_right=max(2, int(row[2])),
-        enable_rsi_zone_filter=bool(row[4]),
-    )
-    return role_cfg, div_cfg
+
+
+def load_pg_settings(cur: Any) -> tuple[RoleMachineConfig, DivergenceConfig]:
+    """Backward-compatible helper returning `(RoleMachineConfig, DivergenceConfig)`."""
+    settings = load_pg_pipeline_settings(cur)
+    return settings.role_config, settings.div_config
 
 
 def load_pg_active_symbols(
     cur: Any, market_filter: Optional[str] = None
 ) -> list[WatchlistSymbol]:
-    """Load active watchlist symbols from PostgreSQL `watchlist_symbols`."""
-    if market_filter in ("SET", "US"):
-        cur.execute(
-            """
-            SELECT symbol, market FROM watchlist_symbols
-            WHERE is_active = TRUE AND (market = %s OR market = 'INDEX')
-            """,
-            (market_filter,),
-        )
-    else:
-        cur.execute(
-            "SELECT symbol, market FROM watchlist_symbols WHERE is_active = TRUE"
-        )
+    """Load active watchlist symbols, routing INDEX rows to their matching market calendar."""
+    cur.execute(
+        """
+        SELECT symbol, market, currency, is_tradable, qty_step
+        FROM watchlist_symbols
+        WHERE is_active = TRUE
+        ORDER BY market, symbol
+        """
+    )
+    resolved_filter = market_filter.upper() if market_filter else None
     out: list[WatchlistSymbol] = []
-    for sym, mkt in cur.fetchall():
-        mkt_code: MarketCode = "SET" if str(mkt).upper() == "SET" else "US"
-        currency: Literal["THB", "USD"] = "THB" if mkt_code == "SET" else "USD"
+    for sym, db_mkt, curr, is_tradable, qty_step in cur.fetchall():
+        sym_s = str(sym).strip()
+        mkt_s = str(db_mkt or "US").strip().upper()
+        mkt_code, resolved_curr, is_index = resolve_symbol_calendar(sym_s, mkt_s, str(curr or ""))
+        if resolved_filter in ("SET", "US", "CRYPTO") and mkt_code != resolved_filter:
+            continue
         out.append(
             WatchlistSymbol(
-                symbol=str(sym),
+                symbol=sym_s,
                 market=mkt_code,
-                currency=currency,
-                yahoo_ticker=to_yahoo_ticker(str(sym), str(mkt).upper()),
+                currency=resolved_curr,
+                yahoo_ticker=to_yahoo_ticker(sym_s, mkt_s),
+                is_tradable=bool(is_tradable) and not is_index,
+                qty_step=(float(qty_step) if qty_step is not None else None),
+                is_index=is_index,
             )
         )
     return out
 
 
 def load_pg_corporate_actions(cur: Any, symbol: str) -> list[CorporateActionEvent]:
-    """Load upcoming/historical corporate actions from PostgreSQL `corporate_actions`."""
+    """Load corporate actions including `raw_drop_amount`, `split_factor`, and `source`."""
     cur.execute(
-        "SELECT ex_date, action_type, detail FROM corporate_actions WHERE symbol = %s",
+        """
+        SELECT ex_date, action_type, detail, raw_drop_amount, split_factor, source
+        FROM corporate_actions
+        WHERE symbol = %s
+        ORDER BY ex_date ASC, action_type ASC
+        """,
         (symbol,),
     )
     events: list[CorporateActionEvent] = []
     for row in cur.fetchall():
         ex_d = row[0].isoformat() if hasattr(row[0], "isoformat") else str(row[0])
         act_type = "SPLIT" if str(row[1] or "").upper() == "SPLIT" else "XD"
+        src = "MANUAL" if str(row[5] or "").upper() == "MANUAL" else "YFINANCE"
         events.append(
             CorporateActionEvent(
                 type=act_type,
                 ex_date=ex_d,
                 detail=str(row[2] or act_type),
+                raw_drop_amount=(float(row[3]) if row[3] is not None else None),
+                split_factor=(float(row[4]) if row[4] is not None else None),
+                source=src,
             )
         )
     return events
 
 
-def upsert_pg_daily_ohlcv(cur: Any, symbol: str, bars: Sequence[OHLCVBar]) -> None:
-    """Upsert latest 400 closed daily bars into PostgreSQL `daily_ohlcv`."""
+def upsert_pg_corporate_actions(
+    cur: Any, symbol: str, yf_actions: Sequence[CorporateActionEvent]
+) -> None:
+    """Upsert `YFINANCE` corporate actions without overwriting `MANUAL` rows."""
+    if not yf_actions:
+        return
+    from psycopg2.extras import execute_values  # type: ignore[import-not-found]
+
+    dedup: dict[tuple[str, str], tuple[Any, ...]] = {}
+    for act in yf_actions:
+        drop_val = (
+            round(act.raw_drop_amount, 4)
+            if (act.raw_drop_amount is not None and math.isfinite(act.raw_drop_amount))
+            else None
+        )
+        split_val = (
+            round(act.split_factor, 4)
+            if (act.split_factor is not None and math.isfinite(act.split_factor))
+            else None
+        )
+        dedup[(act.ex_date, act.type)] = (
+            symbol,
+            act.ex_date,
+            act.type,
+            act.detail,
+            drop_val,
+            split_val,
+            "YFINANCE",
+        )
+
+    execute_values(
+        cur,
+        """
+        INSERT INTO corporate_actions (
+            symbol, ex_date, action_type, detail, raw_drop_amount, split_factor, source
+        ) VALUES %s
+        ON CONFLICT (symbol, ex_date, action_type) DO UPDATE SET
+            detail = EXCLUDED.detail,
+            raw_drop_amount = EXCLUDED.raw_drop_amount,
+            split_factor = EXCLUDED.split_factor,
+            source = 'YFINANCE'
+        WHERE corporate_actions.source <> 'MANUAL'
+        """,
+        list(dedup.values()),
+    )
+
+
+def upsert_pg_daily_ohlcv(
+    cur: Any,
+    symbol: str,
+    bars: Sequence[OHLCVBar],
+    *,
+    max_bars: int = PHASE1_MAX_HISTORY_BARS,
+) -> None:
+    """Upsert full fetched closed daily history (up to 5y) into `daily_ohlcv`."""
+    if not bars:
+        return
     from psycopg2.extras import execute_values  # type: ignore[import-not-found]
 
     records = [
         (
             symbol,
             b.time,
-            round(b.open, 4),
-            round(b.high, 4),
-            round(b.low, 4),
-            round(b.close, 4),
-            round(b.adj_close, 4),
-            int(b.volume),
+            round(b.open, 8),
+            round(b.high, 8),
+            round(b.low, 8),
+            round(b.close, 8),
+            round(b.adj_close, 8),
+            round(max(0.0, float(b.volume)), 4),
             True,
         )
-        for b in bars[-RECOMMENDED_PREHEAT_BARS:]
+        for b in bars[-max_bars:]
     ]
     execute_values(
         cur,
@@ -652,6 +1170,7 @@ def upsert_pg_daily_ohlcv(cur: Any, symbol: str, bars: Sequence[OHLCVBar]) -> No
             is_finalized = EXCLUDED.is_finalized
         """,
         records,
+        page_size=500,
     )
 
 
@@ -660,7 +1179,9 @@ def upsert_pg_indicator_state(
     record: PipelineSignalRecord,
     snapshot: RoleMachineSnapshot,
 ) -> None:
-    """Upsert latest indicator & state-machine snapshot into PostgreSQL `indicator_states`."""
+    """Upsert latest indicator, state-machine, and Phase 1 snapshot into `indicator_states`."""
+    price_digits = 8 if record.market == "CRYPTO" else 4
+    inv_low = snapshot.bull_div_memory.pivot_low_raw_price
     payload = {
         "symbol": record.symbol,
         "last_trade_date": record.as_of_date,
@@ -673,15 +1194,27 @@ def upsert_pg_indicator_state(
         "rsi14": record.wilder_rsi,
         "atr14": record.wilder_atr,
         "bull_div_memory": snapshot.bull_div_memory.active,
-        "pivot_low_price": (
-            round(snapshot.bull_div_memory.pivot_low_raw_price, 4)
-            if snapshot.bull_div_memory.pivot_low_raw_price is not None
-            else None
-        ),
+        "pivot_low_price": (round(inv_low, price_digits) if inv_low is not None else None),
         "memory_bars_remaining": snapshot.bull_div_memory.memory_bars_remaining,
         "hidden_bull_detected": snapshot.re_entry_armed,
         "bear_div_caution": snapshot.bear_caution_active,
         "active_signal": snapshot.active_signal,
+        "chop14": record.chop14,
+        "er20": record.er20,
+        "is_squeeze": record.is_squeeze,
+        "regime_label": record.regime_label,
+        "weekly_bar_date": record.weekly_bar_date,
+        "weekly_stage": record.weekly_stage,
+        "weekly_substage": record.weekly_substage,
+        "ema30_w": record.ema30_w,
+        "ema30_slope_pct": record.ema30_slope_pct,
+        "dist_from_ma30_pct": record.dist_from_ma30_pct,
+        "s3_support_floor": record.s3_support_floor,
+        "intraweek_floor_breach": bool(record.intraweek_floor_breach),
+        "vol_ratio_w": record.vol_ratio_w,
+        "stage_size_mult_long": record.stage_size_mult_long,
+        "stage_size_mult_short_study": record.stage_size_mult_short_study,
+        "gate_status": record.gate_status,
     }
     cur.execute(
         """
@@ -689,12 +1222,22 @@ def upsert_pg_indicator_state(
             symbol, last_trade_date, last_raw_close, pct_change,
             ema12, ema26, cdc_zone, regime_state, rsi14, atr14,
             bull_div_memory, pivot_low_price, memory_bars_remaining,
-            hidden_bull_detected, bear_div_caution, active_signal, updated_at
+            hidden_bull_detected, bear_div_caution, active_signal, updated_at,
+            chop14, er20, is_squeeze, regime_label,
+            weekly_bar_date, weekly_stage, weekly_substage,
+            ema30_w, ema30_slope_pct, dist_from_ma30_pct,
+            s3_support_floor, intraweek_floor_breach, vol_ratio_w,
+            stage_size_mult_long, stage_size_mult_short_study, gate_status
         ) VALUES (
             %(symbol)s, %(last_trade_date)s, %(last_raw_close)s, %(pct_change)s,
             %(ema12)s, %(ema26)s, %(cdc_zone)s, %(regime_state)s, %(rsi14)s, %(atr14)s,
             %(bull_div_memory)s, %(pivot_low_price)s, %(memory_bars_remaining)s,
-            %(hidden_bull_detected)s, %(bear_div_caution)s, %(active_signal)s, NOW()
+            %(hidden_bull_detected)s, %(bear_div_caution)s, %(active_signal)s, NOW(),
+            %(chop14)s, %(er20)s, %(is_squeeze)s, %(regime_label)s,
+            %(weekly_bar_date)s, %(weekly_stage)s, %(weekly_substage)s,
+            %(ema30_w)s, %(ema30_slope_pct)s, %(dist_from_ma30_pct)s,
+            %(s3_support_floor)s, %(intraweek_floor_breach)s, %(vol_ratio_w)s,
+            %(stage_size_mult_long)s, %(stage_size_mult_short_study)s, %(gate_status)s
         )
         ON CONFLICT (symbol) DO UPDATE SET
             last_trade_date = EXCLUDED.last_trade_date,
@@ -712,45 +1255,83 @@ def upsert_pg_indicator_state(
             hidden_bull_detected = EXCLUDED.hidden_bull_detected,
             bear_div_caution = EXCLUDED.bear_div_caution,
             active_signal = EXCLUDED.active_signal,
-            updated_at = NOW()
+            updated_at = NOW(),
+            chop14 = EXCLUDED.chop14,
+            er20 = EXCLUDED.er20,
+            is_squeeze = EXCLUDED.is_squeeze,
+            regime_label = EXCLUDED.regime_label,
+            weekly_bar_date = EXCLUDED.weekly_bar_date,
+            weekly_stage = EXCLUDED.weekly_stage,
+            weekly_substage = EXCLUDED.weekly_substage,
+            ema30_w = EXCLUDED.ema30_w,
+            ema30_slope_pct = EXCLUDED.ema30_slope_pct,
+            dist_from_ma30_pct = EXCLUDED.dist_from_ma30_pct,
+            s3_support_floor = EXCLUDED.s3_support_floor,
+            intraweek_floor_breach = EXCLUDED.intraweek_floor_breach,
+            vol_ratio_w = EXCLUDED.vol_ratio_w,
+            stage_size_mult_long = EXCLUDED.stage_size_mult_long,
+            stage_size_mult_short_study = EXCLUDED.stage_size_mult_short_study,
+            gate_status = EXCLUDED.gate_status
         """,
         payload,
     )
 
 
-def upsert_pg_signals_log(
-    cur: Any,
-    symbol: str,
-    snapshot: RoleMachineSnapshot,
-    tail_limit: int = 30,
-) -> None:
-    """Upsert recent state-machine transitions into PostgreSQL `signals_log`."""
-    if not snapshot.signals_log:
+def upsert_pg_signals_log(cur: Any, rows: Sequence[EnrichedSignalLogRow]) -> None:
+    """Upsert enriched transitions into `signals_log`, refreshing Phase 1 metadata on re-run."""
+    if not rows:
         return
     from psycopg2.extras import execute_values  # type: ignore[import-not-found]
 
     records = [
         (
-            symbol,
-            s.trade_date,
-            s.signal_type,
-            s.cdc_zone.upper(),
-            s.trigger_price,
-            s.suggested_stop_loss,
-            s.rsi14,
-            s.atr14,
-            s.notes,
+            r.symbol,
+            r.trade_date,
+            r.signal_type,
+            r.cdc_zone,
+            r.trigger_price,
+            r.suggested_stop_loss,
+            r.rsi14,
+            r.atr14,
+            r.notes,
+            r.direction,
+            r.is_executable,
+            r.block_reason,
+            r.weekly_stage,
+            r.weekly_substage,
+            r.stage_size_mult,
+            r.regime_label,
+            r.chop14,
+            r.er20,
         )
-        for s in snapshot.signals_log[-tail_limit:]
+        for r in rows
     ]
     execute_values(
         cur,
         """
         INSERT INTO signals_log (
             symbol, trade_date, signal_type, cdc_zone,
-            trigger_price, suggested_stop_loss, rsi14, atr14, notes
+            trigger_price, suggested_stop_loss, rsi14, atr14, notes,
+            direction, is_executable, block_reason,
+            weekly_stage, weekly_substage, stage_size_mult,
+            regime_label, chop14, er20
         ) VALUES %s
-        ON CONFLICT (symbol, trade_date, signal_type) DO NOTHING
+        ON CONFLICT (symbol, trade_date, signal_type) DO UPDATE SET
+            cdc_zone = EXCLUDED.cdc_zone,
+            trigger_price = EXCLUDED.trigger_price,
+            suggested_stop_loss = EXCLUDED.suggested_stop_loss,
+            rsi14 = EXCLUDED.rsi14,
+            atr14 = EXCLUDED.atr14,
+            notes = EXCLUDED.notes,
+            direction = EXCLUDED.direction,
+            is_executable = EXCLUDED.is_executable,
+            block_reason = EXCLUDED.block_reason,
+            weekly_stage = EXCLUDED.weekly_stage,
+            weekly_substage = EXCLUDED.weekly_substage,
+            stage_size_mult = EXCLUDED.stage_size_mult,
+            regime_label = EXCLUDED.regime_label,
+            chop14 = EXCLUDED.chop14,
+            er20 = EXCLUDED.er20
         """,
         records,
     )
@@ -759,6 +1340,27 @@ def upsert_pg_signals_log(
 # ==============================================================================
 # SQLite Local / Offline Sink (Zero External Dependencies)
 # ==============================================================================
+
+
+_SQLITE_PHASE1_COLS: tuple[tuple[str, str], ...] = (
+    ("chop14", "REAL"),
+    ("er20", "REAL"),
+    ("is_squeeze", "INTEGER"),
+    ("regime_label", "TEXT"),
+    ("weekly_bar_date", "TEXT"),
+    ("weekly_stage", "INTEGER"),
+    ("weekly_substage", "TEXT"),
+    ("ema30_w", "REAL"),
+    ("ema30_slope_pct", "REAL"),
+    ("dist_from_ma30_pct", "REAL"),
+    ("s3_support_floor", "REAL"),
+    ("intraweek_floor_breach", "INTEGER NOT NULL DEFAULT 0"),
+    ("vol_ratio_w", "REAL"),
+    ("stage_size_mult_long", "REAL"),
+    ("stage_size_mult_short_study", "REAL"),
+    ("gate_status", "TEXT"),
+)
+
 
 def upsert_sqlite(
     db_path: Path,
@@ -798,8 +1400,8 @@ def upsert_sqlite(
                 raw_atr_stop REAL NOT NULL,
                 adj_atr_stop REAL NOT NULL,
                 tick_size REAL NOT NULL,
-                board_lot INTEGER NOT NULL,
-                recommended_shares INTEGER NOT NULL,
+                board_lot REAL NOT NULL,
+                recommended_shares REAL NOT NULL,
                 position_value REAL NOT NULL,
                 actual_risk_amount REAL NOT NULL,
                 bull_div_memory_active INTEGER NOT NULL,
@@ -815,6 +1417,13 @@ def upsert_sqlite(
             )
             """
         )
+        existing_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(signals_snapshot)").fetchall()
+        }
+        for col_name, col_def in _SQLITE_PHASE1_COLS:
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE signals_snapshot ADD COLUMN {col_name} {col_def}")
+
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS divergences_log (
@@ -846,111 +1455,79 @@ def upsert_sqlite(
             """
         )
 
+        market_by_sym: dict[str, MarketCode] = {}
         for r in records:
+            market_by_sym[r.symbol] = r.market
+            row_map: dict[str, Any] = {
+                "symbol": r.symbol,
+                "market": r.market,
+                "currency": r.currency,
+                "as_of_date": r.as_of_date,
+                "preheat_bars": r.preheat_bars,
+                "raw_close": r.raw_close,
+                "adj_close": r.adj_close,
+                "change_pct": r.change_pct,
+                "ema_fast": r.ema_fast,
+                "ema_slow": r.ema_slow,
+                "wilder_rsi": r.wilder_rsi,
+                "wilder_atr": r.wilder_atr,
+                "cdc_zone": r.cdc_zone,
+                "zone_streak": r.zone_streak,
+                "is_first_green": int(r.is_first_green),
+                "is_first_red": int(r.is_first_red),
+                "regime_state": r.regime_state,
+                "role_state": r.role_state,
+                "active_signal": r.active_signal,
+                "primary_signal": r.primary_signal,
+                "secondary_signals_json": json.dumps(r.secondary_signals),
+                "scale_in_blocked": int(r.scale_in_blocked),
+                "effective_atr_multiplier": r.effective_atr_multiplier,
+                "raw_atr_stop": r.raw_atr_stop,
+                "adj_atr_stop": r.adj_atr_stop,
+                "tick_size": r.tick_size,
+                "board_lot": float(r.board_lot),
+                "recommended_shares": float(r.recommended_shares),
+                "position_value": r.position_value,
+                "actual_risk_amount": r.actual_risk_amount,
+                "bull_div_memory_active": int(r.bull_div_memory_active),
+                "bull_div_invalidation_low": r.bull_div_invalidation_low,
+                "memory_bars_remaining": r.memory_bars_remaining,
+                "corp_action_flagged_14d": int(r.corp_action_flagged_14d),
+                "corp_action_ex_date_today": int(r.corp_action_ex_date_today),
+                "corp_action_suppress_stop": int(r.corp_action_suppress_stop),
+                "corp_action_badge": r.corp_action_badge,
+                "summary_th": r.summary_th,
+                "updated_at_utc": r.updated_at_utc,
+                "chop14": r.chop14,
+                "er20": r.er20,
+                "is_squeeze": (None if r.is_squeeze is None else int(r.is_squeeze)),
+                "regime_label": r.regime_label,
+                "weekly_bar_date": r.weekly_bar_date,
+                "weekly_stage": r.weekly_stage,
+                "weekly_substage": r.weekly_substage,
+                "ema30_w": r.ema30_w,
+                "ema30_slope_pct": r.ema30_slope_pct,
+                "dist_from_ma30_pct": r.dist_from_ma30_pct,
+                "s3_support_floor": r.s3_support_floor,
+                "intraweek_floor_breach": int(r.intraweek_floor_breach),
+                "vol_ratio_w": r.vol_ratio_w,
+                "stage_size_mult_long": r.stage_size_mult_long,
+                "stage_size_mult_short_study": r.stage_size_mult_short_study,
+                "gate_status": r.gate_status,
+            }
+            cols = list(row_map.keys())
+            placeholders = ", ".join("?" for _ in cols)
+            updates = ", ".join(
+                f"{c} = excluded.{c}" for c in cols if c not in ("symbol", "market")
+            )
             conn.execute(
-                """
-                INSERT INTO signals_snapshot (
-                    symbol, market, currency, as_of_date, preheat_bars,
-                    raw_close, adj_close, change_pct, ema_fast, ema_slow,
-                    wilder_rsi, wilder_atr, cdc_zone, zone_streak,
-                    is_first_green, is_first_red, regime_state, role_state,
-                    active_signal, primary_signal, secondary_signals_json,
-                    scale_in_blocked, effective_atr_multiplier,
-                    raw_atr_stop, adj_atr_stop, tick_size, board_lot,
-                    recommended_shares, position_value, actual_risk_amount,
-                    bull_div_memory_active, bull_div_invalidation_low,
-                    memory_bars_remaining, corp_action_flagged_14d,
-                    corp_action_ex_date_today, corp_action_suppress_stop,
-                    corp_action_badge, summary_th, updated_at_utc
-                ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?
-                )
-                ON CONFLICT(symbol, market) DO UPDATE SET
-                    currency = excluded.currency,
-                    as_of_date = excluded.as_of_date,
-                    preheat_bars = excluded.preheat_bars,
-                    raw_close = excluded.raw_close,
-                    adj_close = excluded.adj_close,
-                    change_pct = excluded.change_pct,
-                    ema_fast = excluded.ema_fast,
-                    ema_slow = excluded.ema_slow,
-                    wilder_rsi = excluded.wilder_rsi,
-                    wilder_atr = excluded.wilder_atr,
-                    cdc_zone = excluded.cdc_zone,
-                    zone_streak = excluded.zone_streak,
-                    is_first_green = excluded.is_first_green,
-                    is_first_red = excluded.is_first_red,
-                    regime_state = excluded.regime_state,
-                    role_state = excluded.role_state,
-                    active_signal = excluded.active_signal,
-                    primary_signal = excluded.primary_signal,
-                    secondary_signals_json = excluded.secondary_signals_json,
-                    scale_in_blocked = excluded.scale_in_blocked,
-                    effective_atr_multiplier = excluded.effective_atr_multiplier,
-                    raw_atr_stop = excluded.raw_atr_stop,
-                    adj_atr_stop = excluded.adj_atr_stop,
-                    tick_size = excluded.tick_size,
-                    board_lot = excluded.board_lot,
-                    recommended_shares = excluded.recommended_shares,
-                    position_value = excluded.position_value,
-                    actual_risk_amount = excluded.actual_risk_amount,
-                    bull_div_memory_active = excluded.bull_div_memory_active,
-                    bull_div_invalidation_low = excluded.bull_div_invalidation_low,
-                    memory_bars_remaining = excluded.memory_bars_remaining,
-                    corp_action_flagged_14d = excluded.corp_action_flagged_14d,
-                    corp_action_ex_date_today = excluded.corp_action_ex_date_today,
-                    corp_action_suppress_stop = excluded.corp_action_suppress_stop,
-                    corp_action_badge = excluded.corp_action_badge,
-                    summary_th = excluded.summary_th,
-                    updated_at_utc = excluded.updated_at_utc
-                """,
-                (
-                    r.symbol,
-                    r.market,
-                    r.currency,
-                    r.as_of_date,
-                    r.preheat_bars,
-                    r.raw_close,
-                    r.adj_close,
-                    r.change_pct,
-                    r.ema_fast,
-                    r.ema_slow,
-                    r.wilder_rsi,
-                    r.wilder_atr,
-                    r.cdc_zone,
-                    r.zone_streak,
-                    int(r.is_first_green),
-                    int(r.is_first_red),
-                    r.regime_state,
-                    r.role_state,
-                    r.active_signal,
-                    r.primary_signal,
-                    json.dumps(r.secondary_signals),
-                    int(r.scale_in_blocked),
-                    r.effective_atr_multiplier,
-                    r.raw_atr_stop,
-                    r.adj_atr_stop,
-                    r.tick_size,
-                    r.board_lot,
-                    r.recommended_shares,
-                    r.position_value,
-                    r.actual_risk_amount,
-                    int(r.bull_div_memory_active),
-                    r.bull_div_invalidation_low,
-                    r.memory_bars_remaining,
-                    int(r.corp_action_flagged_14d),
-                    int(r.corp_action_ex_date_today),
-                    int(r.corp_action_suppress_stop),
-                    r.corp_action_badge,
-                    r.summary_th,
-                    r.updated_at_utc,
-                ),
+                f"INSERT INTO signals_snapshot ({', '.join(cols)}) VALUES ({placeholders}) "
+                f"ON CONFLICT(symbol, market) DO UPDATE SET {updates}",
+                tuple(row_map[c] for c in cols),
             )
 
         for sym, divs in divergences_by_symbol.items():
+            px_digits = 8 if market_by_sym.get(sym) == "CRYPTO" else 2
             for d in divs[-10:]:
                 conn.execute(
                     """
@@ -974,8 +1551,8 @@ def upsert_sqlite(
                         d.pivot1_time,
                         d.pivot2_time,
                         d.confirm_time,
-                        round(d.pivot1_raw_price, 2),
-                        round(d.pivot2_raw_price, 2),
+                        round(d.pivot1_raw_price, px_digits),
+                        round(d.pivot2_raw_price, px_digits),
                         round(d.pivot1_rsi, 2),
                         round(d.pivot2_rsi, 2),
                         d.bars_between,
@@ -994,15 +1571,17 @@ def run_pipeline(
     *,
     source: Literal["yfinance", "sample"] = "yfinance",
     sink: Literal["postgres", "sqlite", "none"] = "postgres",
-    market: Literal["ALL", "SET", "US"] = "ALL",
-    preheat_bars: int = RECOMMENDED_PREHEAT_BARS,
+    market: MarketFilter = "ALL",
+    period: str = _DEFAULT_HISTORY_PERIOD,
+    preheat_bars: int = PHASE1_MAX_HISTORY_BARS,
     db_path: str = "data/cdc_signals.db",
     json_out: Optional[str] = None,
+    signals_tail_limit: int = 100,
 ) -> list[PipelineSignalRecord]:
-    """Execute the complete daily EOD signal pipeline (250-400 preheated bars -> DB Upsert)."""
-    if not (MIN_PREHEAT_BARS <= preheat_bars <= RECOMMENDED_PREHEAT_BARS):
+    """Execute the daily EOD signal pipeline and raise RuntimeError if any symbol fails."""
+    if not (MIN_PREHEAT_BARS <= preheat_bars <= PHASE1_MAX_HISTORY_BARS):
         raise ValueError(
-            f"preheat_bars must be between {MIN_PREHEAT_BARS} and {RECOMMENDED_PREHEAT_BARS}"
+            f"preheat_bars must be between {MIN_PREHEAT_BARS} and {PHASE1_MAX_HISTORY_BARS}"
         )
 
     records: list[PipelineSignalRecord] = []
@@ -1013,17 +1592,24 @@ def run_pipeline(
         conn = get_postgres_conn()
         try:
             with conn.cursor() as cur:
-                role_cfg, div_cfg = load_pg_settings(cur)
+                settings = load_pg_pipeline_settings(cur)
                 symbols = load_pg_active_symbols(cur, None if market == "ALL" else market)
                 print(
                     f"[Pipeline] Processing {len(symbols)} symbols "
-                    f"(market={market}, source={source}, preheat={preheat_bars}, sink=postgres)"
+                    f"(market={market}, source={source}, period={period}, "
+                    f"max_bars={preheat_bars}, sink=postgres)"
                 )
+                if not symbols:
+                    print(f"  [WARN] No active symbols found for market={market}")
+
                 for item in symbols:
                     try:
                         if source == "yfinance":
                             bars, yf_actions = fetch_ohlcv_yfinance(
-                                item.symbol, item.market, preheat_bars=preheat_bars
+                                item.symbol,
+                                item.market,
+                                period=period,
+                                preheat_bars=preheat_bars,
                             )
                         else:
                             bars, yf_actions = _generate_sample_bars(
@@ -1032,29 +1618,54 @@ def run_pipeline(
 
                         if len(bars) < MIN_PREHEAT_BARS:
                             print(
-                                f"  [SKIP] {item.symbol}: insufficient preheat bars "
+                                f"  [SKIP] {item.symbol}: insufficient bars "
                                 f"({len(bars)} < {MIN_PREHEAT_BARS})"
                             )
                             continue
 
-                        db_actions = load_pg_corporate_actions(cur, item.symbol)
-                        merged_actions = db_actions if db_actions else yf_actions
+                        if item.market == "CRYPTO" or item.is_index:
+                            merged_actions: list[CorporateActionEvent] = []
+                        else:
+                            db_actions = load_pg_corporate_actions(cur, item.symbol)
+                            upsert_pg_corporate_actions(cur, item.symbol, yf_actions)
+                            merged_actions = merge_corporate_actions(db_actions, yf_actions)
 
-                        rec, snapshot, divs = evaluate_symbol(
+                        rec, snapshot, divs, regime_series, stage_series = evaluate_symbol_phase1(
                             item,
                             bars,
                             merged_actions,
-                            div_config=div_cfg,
-                            role_config=role_cfg,
+                            set_capital_thb=settings.set_capital_thb,
+                            us_capital_usd=settings.us_capital_usd,
+                            crypto_capital_usd=settings.crypto_capital_usd,
+                            risk_per_trade_pct=settings.risk_per_trade_pct,
+                            max_position_pct=settings.max_position_pct,
+                            round_set_lot=settings.round_set_lot,
+                            div_config=settings.div_config,
+                            role_config=settings.role_config,
                         )
-                        upsert_pg_daily_ohlcv(cur, item.symbol, bars)
+                        sig_rows = build_signal_log_rows(
+                            item.symbol,
+                            item.market,
+                            item.is_tradable,
+                            snapshot,
+                            regime_series,
+                            stage_series,
+                            merged_actions,
+                            tail_limit=signals_tail_limit,
+                        )
+                        upsert_pg_daily_ohlcv(cur, item.symbol, bars, max_bars=preheat_bars)
                         upsert_pg_indicator_state(cur, rec, snapshot)
-                        upsert_pg_signals_log(cur, item.symbol, snapshot, tail_limit=30)
+                        upsert_pg_signals_log(cur, sig_rows)
                         conn.commit()
 
                         records.append(rec)
                         divergences_by_symbol[item.symbol] = divs
-                        print(f"  [OK] {item.symbol}: {rec.cdc_zone} | {rec.active_signal}")
+                        stage_txt = rec.weekly_substage or "N/A"
+                        print(
+                            f"  [OK] {item.symbol} ({len(bars)} bars): "
+                            f"{rec.cdc_zone} | {rec.active_signal} | "
+                            f"S{stage_txt} | {rec.regime_label or 'N/A'} | {rec.gate_status}"
+                        )
                     except Exception as exc:
                         conn.rollback()
                         errors.append(f"{item.symbol} ({item.market}): {exc}")
@@ -1062,28 +1673,45 @@ def run_pipeline(
         finally:
             conn.close()
     else:
+        settings = PipelineSettings()
         symbols = [w for w in DEFAULT_WATCHLIST if market == "ALL" or w.market == market]
         for item in symbols:
             try:
                 if source == "yfinance":
                     bars, actions = fetch_ohlcv_yfinance(
-                        item.symbol, item.market, preheat_bars=preheat_bars
+                        item.symbol,
+                        item.market,
+                        period=period,
+                        preheat_bars=preheat_bars,
                     )
                 else:
                     bars, actions = _generate_sample_bars(item, preheat_bars=preheat_bars)
 
                 if len(bars) < MIN_PREHEAT_BARS:
                     print(
-                        f"  [SKIP] {item.symbol}: insufficient preheat bars "
+                        f"  [SKIP] {item.symbol}: insufficient bars "
                         f"({len(bars)} < {MIN_PREHEAT_BARS})"
                     )
                     continue
 
-                rec, _, divs = evaluate_symbol(item, bars, actions)
+                rec, _, divs, _, _ = evaluate_symbol_phase1(
+                    item,
+                    bars,
+                    actions,
+                    set_capital_thb=settings.set_capital_thb,
+                    us_capital_usd=settings.us_capital_usd,
+                    crypto_capital_usd=settings.crypto_capital_usd,
+                    risk_per_trade_pct=settings.risk_per_trade_pct,
+                    max_position_pct=settings.max_position_pct,
+                    round_set_lot=settings.round_set_lot,
+                    div_config=settings.div_config,
+                    role_config=settings.role_config,
+                )
                 records.append(rec)
                 divergences_by_symbol[item.symbol] = divs
             except Exception as exc:
                 errors.append(f"{item.symbol} ({item.market}): {exc}")
+                print(f"  [ERROR] {item.symbol}: {exc}", file=sys.stderr)
 
         if sink == "sqlite":
             upsert_sqlite(Path(db_path), records, divergences_by_symbol, source=source)
@@ -1094,7 +1722,9 @@ def run_pipeline(
         payload: dict[str, Any] = {
             "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "source": source,
-            "preheat_bars": preheat_bars,
+            "market": market,
+            "period": period,
+            "max_bars": preheat_bars,
             "count": len(records),
             "signals": [asdict(r) for r in records],
             "errors": errors,
@@ -1103,42 +1733,55 @@ def run_pipeline(
 
     print(
         f"[CDC Signal Desk] Completed {len(records)} symbols "
-        f"(source={source}, preheat={preheat_bars}, sink={sink}, errors={len(errors)})"
+        f"(source={source}, period={period}, max_bars={preheat_bars}, "
+        f"sink={sink}, errors={len(errors)})"
     )
+    if errors:
+        summary = "; ".join(errors[:5])
+        if len(errors) > 5:
+            summary += f" ... (+{len(errors) - 5} more)"
+        raise RuntimeError(f"Pipeline completed with {len(errors)} error(s): {summary}")
+
     return records
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="CDC Signal Desk daily EOD runner (Preheating 400 bars -> DB Upsert)"
+        description="CDC Signal Desk daily EOD runner (5Y History + Phase 1 -> DB Upsert)"
     )
     parser.add_argument(
         "market_pos",
         nargs="?",
         default=None,
-        help="Optional positional market filter: SET | US | ALL (for GitHub Actions shorthand)",
+        choices=("ALL", "SET", "US", "CRYPTO"),
+        help="Optional positional market filter: SET | US | CRYPTO | ALL",
     )
     parser.add_argument("--source", choices=("yfinance", "sample"), default="yfinance")
     parser.add_argument("--sink", choices=("postgres", "sqlite", "none"), default="postgres")
-    parser.add_argument("--market", choices=("ALL", "SET", "US"), default=None)
-    parser.add_argument("--bars", type=int, default=RECOMMENDED_PREHEAT_BARS)
+    parser.add_argument("--market", choices=("ALL", "SET", "US", "CRYPTO"), default=None)
+    parser.add_argument("--period", default=_DEFAULT_HISTORY_PERIOD)
+    parser.add_argument("--bars", type=int, default=PHASE1_MAX_HISTORY_BARS)
     parser.add_argument("--db-path", default="data/cdc_signals.db")
     parser.add_argument("--json-out", default=None)
+    parser.add_argument("--signals-tail", type=int, default=100)
     args = parser.parse_args(argv)
 
-    raw_mkt = (args.market or args.market_pos or "ALL").upper()
-    resolved_market: Literal["ALL", "SET", "US"] = (
-        "SET" if raw_mkt == "SET" else "US" if raw_mkt == "US" else "ALL"
-    )
+    resolved_market: MarketFilter = args.market or args.market_pos or "ALL"
 
-    run_pipeline(
-        source=args.source,
-        sink=args.sink,
-        market=resolved_market,
-        preheat_bars=args.bars,
-        db_path=args.db_path,
-        json_out=args.json_out,
-    )
+    try:
+        run_pipeline(
+            source=args.source,
+            sink=args.sink,
+            market=resolved_market,
+            period=args.period,
+            preheat_bars=args.bars,
+            db_path=args.db_path,
+            json_out=args.json_out,
+            signals_tail_limit=max(1, args.signals_tail),
+        )
+    except Exception as exc:
+        print(f"[FATAL] {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

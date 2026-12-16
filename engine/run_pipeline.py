@@ -1126,6 +1126,50 @@ def upsert_pg_corporate_actions(
         list(dedup.values()),
     )
 
+def load_pg_daily_ohlcv(
+    cur: Any,
+    symbol: str,
+    *,
+    max_bars: int = PHASE1_MAX_HISTORY_BARS,
+) -> list[OHLCVBar]:
+    """Load up to `max_bars` latest finalized daily bars from `daily_ohlcv` ascending."""
+    cur.execute(
+        """
+        SELECT trade_date, raw_open, raw_high, raw_low, raw_close, adj_close, volume
+        FROM (
+            SELECT trade_date, raw_open, raw_high, raw_low, raw_close, adj_close, volume
+            FROM daily_ohlcv
+            WHERE symbol = %s AND is_finalized = TRUE
+            ORDER BY trade_date DESC
+            LIMIT %s
+        ) sub
+        ORDER BY trade_date ASC
+        """,
+        (symbol, max_bars),
+    )
+    out: list[OHLCVBar] = []
+    for td, o, h, lo, c, ac, vol in cur.fetchall():
+        c_f, ac_f = float(c), float(ac)
+        if not (math.isfinite(c_f) and math.isfinite(ac_f) and c_f > 0.0 and ac_f > 0.0):
+            continue
+        o_f, h_f, lo_f = float(o), float(h), float(lo)
+        ratio = ac_f / c_f
+        trade_iso = td.isoformat() if hasattr(td, "isoformat") else str(td)
+        out.append(
+            OHLCVBar(
+                time=trade_iso,
+                open=o_f,
+                high=h_f,
+                low=lo_f,
+                close=c_f,
+                adj_open=o_f * ratio,
+                adj_high=h_f * ratio,
+                adj_low=lo_f * ratio,
+                adj_close=ac_f,
+                volume=max(0.0, float(vol or 0.0)),
+            )
+        )
+    return out
 
 def upsert_pg_daily_ohlcv(
     cur: Any,
@@ -1614,7 +1658,20 @@ def run_pipeline(
                         else:
                             bars, yf_actions = _generate_sample_bars(
                                 item, preheat_bars=preheat_bars
-                            )
+                                                    )
+                        used_db_history = False
+                        if len(bars) < MIN_PREHEAT_BARS and source == "yfinance" and item.is_index:
+                            if bars:
+                                upsert_pg_daily_ohlcv(cur, item.symbol, bars, max_bars=preheat_bars)
+                                conn.commit()
+                            db_bars = load_pg_daily_ohlcv(cur, item.symbol, max_bars=preheat_bars)
+                            if db_bars:
+                                print(
+                                    f"  [INFO] {item.symbol}: fetched {len(bars)} bar(s); "
+                                    f"merged {len(db_bars)} bar(s) from daily_ohlcv"
+                                )
+                                bars = db_bars
+                                used_db_history = True
 
                         if len(bars) < MIN_PREHEAT_BARS:
                             print(
@@ -1653,6 +1710,7 @@ def run_pipeline(
                             merged_actions,
                             tail_limit=signals_tail_limit,
                         )
+                    if not used_db_history:
                         upsert_pg_daily_ohlcv(cur, item.symbol, bars, max_bars=preheat_bars)
                         upsert_pg_indicator_state(cur, rec, snapshot)
                         upsert_pg_signals_log(cur, sig_rows)

@@ -576,7 +576,7 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
       ) sub
       ORDER BY trade_date ASC
       `,
-      [symbol],
+      [dbSymbol],
     );
 
     if (ohlcvRes.rows.length === 0) {
@@ -658,7 +658,7 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
       ORDER BY trade_date DESC, id DESC
       LIMIT 15
       `,
-      [symbol],
+      [dbSymbol],
     );
 
     const recentSignals: SignalLogRow[] =

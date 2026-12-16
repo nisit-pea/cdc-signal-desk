@@ -1710,8 +1710,8 @@ def run_pipeline(
                             merged_actions,
                             tail_limit=signals_tail_limit,
                         )
-                    if not used_db_history:
-                        upsert_pg_daily_ohlcv(cur, item.symbol, bars, max_bars=preheat_bars)
+                        if not used_db_history:
+                            upsert_pg_daily_ohlcv(cur, item.symbol, bars, max_bars=preheat_bars)
                         upsert_pg_indicator_state(cur, rec, snapshot)
                         upsert_pg_signals_log(cur, sig_rows)
                         conn.commit()

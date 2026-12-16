@@ -238,7 +238,7 @@ export async function getWatchlistStates(): Promise<{
         indices.push({
           symbol: b.state.symbol,
           label: b.state.name,
-          marketLabel: b.state.symbol.includes('SET') ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
+          marketLabel: (r.symbol.includes('SET') || r.symbol.includes('TDEX')) ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
           lastTradeDate: b.state.lastTradeDate,
           lastRawClose: b.state.lastRawClose,
           pctChange: b.state.pctChange,
@@ -454,7 +454,7 @@ export async function getDashboardData(): Promise<DashboardPayload> {
     return {
       symbol: fb?.symbol ?? fallbackSym,
       label: fb?.name ?? (fallbackSym.includes('SET') ? 'SET Index' : 'S&P 500'),
-      marketLabel: fallbackSym.includes('SET') ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
+      marketLabel: (r.symbol.includes('SET') || r.symbol.includes('TDEX')) ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
       lastTradeDate: fb?.lastTradeDate ?? toIsoDate(new Date()),
       lastRawClose: fb?.lastRawClose ?? 0,
       pctChange: fb?.pctChange ?? 0,
@@ -466,7 +466,7 @@ export async function getDashboardData(): Promise<DashboardPayload> {
     };
   };
 
-  const setIndex = findIdx((s) => s.includes('SET'), '^SET.BK');
+  const setIndex = findIdx((s) => s.includes('SET') || s.includes('TDEX'), 'TDEX.BK');
   const sp500 = findIdx((s) => s.includes('GSPC') || s.includes('SPX'), '^GSPC');
 
   const counts = new Map<CDCZone, number>(CDC_ZONE_ORDER.map((z) => [z, 0]));

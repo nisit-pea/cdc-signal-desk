@@ -24,12 +24,23 @@ export function getPgPool(): Pool | null {
       connectionString,
       max: 5,
       idleTimeoutMillis: 20_000,
-      connectionTimeoutMillis: 4_000,
+      connectionTimeoutMillis: 10_000,
       ssl: isLocal ? undefined : { rejectUnauthorized: false },
     });
   }
 
   return globalThis.__cdcPgPool;
+}
+
+export async function dbQueryStrict<T extends QueryResultRow = QueryResultRow>(
+  text: string,
+  params?: unknown[],
+): Promise<QueryResult<T>> {
+  const pool = getPgPool();
+  if (!pool) {
+    throw new Error('DATABASE_URL is not configured');
+  }
+  return await pool.query<T>(text, params);
 }
 
 export async function dbQuery<T extends QueryResultRow = QueryResultRow>(

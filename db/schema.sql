@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS user_settings (
     bull_memory_bars            INTEGER NOT NULL DEFAULT 15 CHECK (bull_memory_bars BETWEEN 3 AND 60),
     use_rsi_zone_filter         BOOLEAN NOT NULL DEFAULT TRUE,
     atr_stop_multiplier         NUMERIC(5, 2) NOT NULL DEFAULT 2.00,
-    atr_caution_multiplier      NUMERIC(5, 2) NOT NULL DEFAULT 1.25,
+    atr_caution_multiplier      NUMERIC(5, 2) NOT NULL DEFAULT 1.50,
     corp_action_guard_enabled   BOOLEAN NOT NULL DEFAULT TRUE,
     -- Portfolio & Risk Management Settings
     set_capital_thb             NUMERIC(16, 2) NOT NULL DEFAULT 1000000.00,

@@ -1,5 +1,5 @@
 import { computeFullSymbolBundle, type RawBarInput } from './cdc-engine';
-import { dbQuery } from './db';
+import { dbQueryStrict, hasDatabaseUrl } from './db';
 import {
   addFallbackSymbol,
   computeFallbackBundles,
@@ -32,14 +32,18 @@ import { CDC_ZONE_ORDER, DEFAULT_USER_SETTINGS } from './zones';
 function toIsoDate(val: unknown): string {
   if (val instanceof Date) return val.toISOString().slice(0, 10);
   if (typeof val === 'string') return val.slice(0, 10);
-  return '2026-12-15';
+  return new Date().toISOString().slice(0, 10);
 }
 
 export async function getSettings(): Promise<{
   source: 'postgres' | 'fallback';
   settings: UserSettings;
 }> {
-  const res = await dbQuery<{
+  if (!hasDatabaseUrl()) {
+    return { source: 'fallback', settings: getFallbackSettings() };
+  }
+
+  const res = await dbQueryStrict<{
     buy_trigger_mode: string;
     pivot_lbl: number;
     pivot_lbr: number;
@@ -59,7 +63,7 @@ export async function getSettings(): Promise<{
     updated_at: Date;
   }>('SELECT * FROM user_settings WHERE id = 1 LIMIT 1');
 
-  if (res && res.rows.length > 0) {
+  if (res.rows.length > 0) {
     const r = res.rows[0];
     return {
       source: 'postgres',
@@ -70,7 +74,7 @@ export async function getSettings(): Promise<{
         bullMemoryBars: Number(r.bull_memory_bars ?? DEFAULT_USER_SETTINGS.bullMemoryBars),
         useRsiZoneFilter: Boolean(r.use_rsi_zone_filter ?? true),
         atrStopMultiplier: Number(r.atr_stop_multiplier ?? 2.0),
-        atrCautionMultiplier: Number(r.atr_caution_multiplier ?? 1.25),
+        atrCautionMultiplier: Number(r.atr_caution_multiplier ?? 1.5),
         corpActionGuardEnabled: Boolean(r.corp_action_guard_enabled ?? true),
         setCapitalThb: Number(r.set_capital_thb ?? DEFAULT_USER_SETTINGS.setCapitalThb),
         usCapitalUsd: Number(r.us_capital_usd ?? DEFAULT_USER_SETTINGS.usCapitalUsd),
@@ -85,7 +89,7 @@ export async function getSettings(): Promise<{
     };
   }
 
-  return { source: 'fallback', settings: getFallbackSettings() };
+  return { source: 'postgres', settings: DEFAULT_USER_SETTINGS };
 }
 
 export async function saveSettings(
@@ -100,7 +104,11 @@ export async function saveSettings(
     );
   }
 
-  const res = await dbQuery(
+  if (!hasDatabaseUrl()) {
+    return { source: 'fallback', settings: updateFallbackSettings(next) };
+  }
+
+  await dbQueryStrict(
     `
     INSERT INTO user_settings (
       id, buy_trigger_mode, pivot_lbl, pivot_lbr, bull_memory_bars,
@@ -150,11 +158,7 @@ export async function saveSettings(
     ],
   );
 
-  if (res) {
-    return { source: 'postgres', settings: { ...next, updatedAt: new Date().toISOString() } };
-  }
-
-  return { source: 'fallback', settings: updateFallbackSettings(next) };
+  return { source: 'postgres', settings: { ...next, updatedAt: new Date().toISOString() } };
 }
 
 export async function getWatchlistStates(): Promise<{
@@ -164,28 +168,56 @@ export async function getWatchlistStates(): Promise<{
 }> {
   const { settings } = await getSettings();
 
-  const stateRes = await dbQuery<{
+  if (!hasDatabaseUrl()) {
+    const bundles = computeFallbackBundles(settings);
+    const items: WatchlistItemState[] = [];
+    const indices: MarketIndexSummary[] = [];
+
+    for (const b of bundles) {
+      if (b.state.market === 'INDEX') {
+        indices.push({
+          symbol: b.state.symbol,
+          label: b.state.name,
+          marketLabel: b.state.symbol.includes('SET') ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
+          lastTradeDate: b.state.lastTradeDate,
+          lastRawClose: b.state.lastRawClose,
+          pctChange: b.state.pctChange,
+          ema12: b.state.ema12,
+          ema26: b.state.ema26,
+          cdcZone: b.state.cdcZone,
+          regimeState: b.state.regimeState,
+          rsi14: b.state.rsi14,
+        });
+      } else {
+        items.push(b.state);
+      }
+    }
+
+    return { source: 'fallback', items, indices };
+  }
+
+  const stateRes = await dbQueryStrict<{
     symbol: string;
     name: string;
     thai_name: string;
     market: WatchlistMarket;
     sector: string;
     currency: 'THB' | 'USD';
-    last_trade_date: Date | string;
-    last_raw_close: string;
-    pct_change: string;
-    ema12: string;
-    ema26: string;
-    cdc_zone: CDCZone;
-    regime_state: RegimeState;
-    rsi14: string;
-    atr14: string;
-    bull_div_memory: boolean;
+    last_trade_date: Date | string | null;
+    last_raw_close: string | null;
+    pct_change: string | null;
+    ema12: string | null;
+    ema26: string | null;
+    cdc_zone: CDCZone | null;
+    regime_state: RegimeState | null;
+    rsi14: string | null;
+    atr14: string | null;
+    bull_div_memory: boolean | null;
     pivot_low_price: string | null;
-    memory_bars_remaining: number;
-    hidden_bull_detected: boolean;
-    bear_div_caution: boolean;
-    active_signal: ActiveSignal;
+    memory_bars_remaining: number | null;
+    hidden_bull_detected: boolean | null;
+    bear_div_caution: boolean | null;
+    active_signal: ActiveSignal | null;
   }>(
     `
     SELECT w.symbol, w.name, w.thai_name, w.market, w.sector, w.currency,
@@ -194,131 +226,108 @@ export async function getWatchlistStates(): Promise<{
            s.pivot_low_price, s.memory_bars_remaining, s.hidden_bull_detected,
            s.bear_div_caution, s.active_signal
     FROM watchlist_symbols w
-    INNER JOIN indicator_states s ON s.symbol = w.symbol
+    LEFT JOIN indicator_states s ON s.symbol = w.symbol
     WHERE w.is_active = TRUE
     ORDER BY w.market ASC, w.symbol ASC
     `,
   );
 
-  if (stateRes && stateRes.rows.length > 0) {
-    const caRes = await dbQuery<{
-      symbol: string;
-      ex_date: Date | string;
-      action_type: 'XD' | 'SPLIT';
-      detail: string;
-      raw_drop_amount: string | null;
-      split_factor: string | null;
-    }>('SELECT symbol, ex_date, action_type, detail, raw_drop_amount, split_factor FROM corporate_actions');
+  const caRes = await dbQueryStrict<{
+    symbol: string;
+    ex_date: Date | string;
+    action_type: 'XD' | 'SPLIT';
+    detail: string;
+    raw_drop_amount: string | null;
+    split_factor: string | null;
+  }>('SELECT symbol, ex_date, action_type, detail, raw_drop_amount, split_factor FROM corporate_actions');
 
-    const caMap = new Map<string, CorporateActionItem[]>();
-    if (caRes) {
-      for (const r of caRes.rows) {
-        const list = caMap.get(r.symbol) ?? [];
-        list.push({
-          symbol: r.symbol,
-          exDate: toIsoDate(r.ex_date),
-          actionType: r.action_type,
-          detail: r.detail,
-          rawDropAmount: r.raw_drop_amount ? Number(r.raw_drop_amount) : null,
-          splitFactor: r.split_factor ? Number(r.split_factor) : null,
-        });
-        caMap.set(r.symbol, list);
-      }
-    }
-
-    const items: WatchlistItemState[] = [];
-    const indices: MarketIndexSummary[] = [];
-
-    for (const r of stateRes.rows) {
-      const lastDate = toIsoDate(r.last_trade_date);
-      const rawClose = Number(r.last_raw_close);
-      const atr14 = Number(r.atr14);
-
-      if (r.market === 'INDEX') {
-        indices.push({
-          symbol: r.symbol,
-          label: r.name || r.symbol,
-          marketLabel: r.symbol.includes('SET') ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
-          lastTradeDate: lastDate,
-          lastRawClose: rawClose,
-          pctChange: Number(r.pct_change),
-          ema12: Number(r.ema12),
-          ema26: Number(r.ema26),
-          cdcZone: r.cdc_zone,
-          regimeState: r.regime_state,
-          rsi14: Number(r.rsi14),
-        });
-        continue;
-      }
-
-      const mkt: MarketCode = r.market === 'SET' ? 'SET' : 'US';
-      const mult = r.bear_div_caution
-        ? settings.atrCautionMultiplier
-        : settings.atrStopMultiplier;
-      const stop = floorToValidTick(Math.max(0.01, rawClose - atr14 * mult), mkt);
-
-      items.push({
-        symbol: r.symbol,
-        name: r.name || r.symbol,
-        thaiName: r.thai_name || r.name || r.symbol,
-        market: r.market,
-        sector: r.sector || 'General',
-        currency: r.currency || (mkt === 'SET' ? 'THB' : 'USD'),
-        lastTradeDate: lastDate,
-        lastRawClose: rawClose,
-        pctChange: Number(r.pct_change),
-        ema12: Number(r.ema12),
-        ema26: Number(r.ema26),
-        cdcZone: r.cdc_zone,
-        regimeState: r.regime_state,
-        rsi14: Number(r.rsi14),
-        atr14,
-        bullDivMemory: Boolean(r.bull_div_memory),
-        pivotLowPrice: r.pivot_low_price !== null ? Number(r.pivot_low_price) : null,
-        memoryBarsRemaining: Number(r.memory_bars_remaining ?? 0),
-        hiddenBullDetected: Boolean(r.hidden_bull_detected),
-        bearDivCaution: Boolean(r.bear_div_caution),
-        activeSignal: r.active_signal,
-        suggestedStopLoss: stop,
-        effectiveTickSize: getTickSize(rawClose, mkt),
-        boardLotSize: getBoardLotSize(rawClose, mkt),
-        corporateActionGuard: evaluateCorporateActionGuard(
-          lastDate,
-          caMap.get(r.symbol),
-          settings.corpActionGuardEnabled,
-        ),
-      });
-    }
-
-    return { source: 'postgres', items, indices };
+  const caMap = new Map<string, CorporateActionItem[]>();
+  for (const r of caRes.rows) {
+    const list = caMap.get(r.symbol) ?? [];
+    list.push({
+      symbol: r.symbol,
+      exDate: toIsoDate(r.ex_date),
+      actionType: r.action_type,
+      detail: r.detail,
+      rawDropAmount: r.raw_drop_amount ? Number(r.raw_drop_amount) : null,
+      splitFactor: r.split_factor ? Number(r.split_factor) : null,
+    });
+    caMap.set(r.symbol, list);
   }
 
-  // Fallback realistic 320-bar preheated data
-  const bundles = computeFallbackBundles(settings);
   const items: WatchlistItemState[] = [];
   const indices: MarketIndexSummary[] = [];
 
-  for (const b of bundles) {
-    if (b.state.market === 'INDEX') {
+  for (const r of stateRes.rows) {
+    const isSynced = r.last_trade_date !== null && r.last_raw_close !== null;
+    const lastDate = isSynced ? toIsoDate(r.last_trade_date) : toIsoDate(new Date());
+    const rawClose = isSynced ? Number(r.last_raw_close) : 0;
+    const atr14 = isSynced ? Number(r.atr14 ?? 0) : 0;
+    const cdcZone: CDCZone = r.cdc_zone ?? 'LIGHT_BLUE';
+    const regimeState: RegimeState = r.regime_state ?? 'BEARISH';
+
+    if (r.market === 'INDEX') {
       indices.push({
-        symbol: b.state.symbol,
-        label: b.state.name,
-        marketLabel: b.state.symbol.includes('SET') ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
-        lastTradeDate: b.state.lastTradeDate,
-        lastRawClose: b.state.lastRawClose,
-        pctChange: b.state.pctChange,
-        ema12: b.state.ema12,
-        ema26: b.state.ema26,
-        cdcZone: b.state.cdcZone,
-        regimeState: b.state.regimeState,
-        rsi14: b.state.rsi14,
+        symbol: r.symbol,
+        label: r.name || r.symbol,
+        marketLabel: r.symbol.includes('SET') ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
+        lastTradeDate: lastDate,
+        lastRawClose: rawClose,
+        pctChange: Number(r.pct_change ?? 0),
+        ema12: Number(r.ema12 ?? 0),
+        ema26: Number(r.ema26 ?? 0),
+        cdcZone,
+        regimeState,
+        rsi14: Number(r.rsi14 ?? 50),
       });
-    } else {
-      items.push(b.state);
+      continue;
     }
+
+    const mkt: MarketCode = r.market === 'SET' ? 'SET' : 'US';
+    const bearDivCaution = Boolean(r.bear_div_caution);
+    const mult = bearDivCaution
+      ? settings.atrCautionMultiplier
+      : settings.atrStopMultiplier;
+    const stop =
+      isSynced && rawClose > 0
+        ? floorToValidTick(Math.max(0.01, rawClose - atr14 * mult), mkt)
+        : 0;
+    const safePriceForRules = rawClose > 0 ? rawClose : 1;
+
+    items.push({
+      symbol: r.symbol,
+      name: r.name || r.symbol,
+      thaiName: r.thai_name || r.name || r.symbol,
+      market: r.market,
+      sector: r.sector || 'General',
+      currency: r.currency || (mkt === 'SET' ? 'THB' : 'USD'),
+      lastTradeDate: lastDate,
+      lastRawClose: rawClose,
+      pctChange: Number(r.pct_change ?? 0),
+      ema12: Number(r.ema12 ?? 0),
+      ema26: Number(r.ema26 ?? 0),
+      cdcZone,
+      regimeState,
+      rsi14: Number(r.rsi14 ?? 50),
+      atr14,
+      bullDivMemory: Boolean(r.bull_div_memory),
+      pivotLowPrice: r.pivot_low_price !== null ? Number(r.pivot_low_price) : null,
+      memoryBarsRemaining: Number(r.memory_bars_remaining ?? 0),
+      hiddenBullDetected: Boolean(r.hidden_bull_detected),
+      bearDivCaution,
+      activeSignal: r.active_signal ?? 'NEUTRAL',
+      suggestedStopLoss: stop,
+      effectiveTickSize: getTickSize(safePriceForRules, mkt),
+      boardLotSize: getBoardLotSize(safePriceForRules, mkt),
+      corporateActionGuard: evaluateCorporateActionGuard(
+        lastDate,
+        caMap.get(r.symbol),
+        settings.corpActionGuardEnabled,
+      ),
+    });
   }
 
-  return { source: 'fallback', items, indices };
+  return { source: 'postgres', items, indices };
 }
 
 export async function getDashboardData(): Promise<DashboardPayload> {
@@ -333,14 +342,14 @@ export async function getDashboardData(): Promise<DashboardPayload> {
       symbol: fb?.symbol ?? fallbackSym,
       label: fb?.name ?? (fallbackSym.includes('SET') ? 'SET Index' : 'S&P 500'),
       marketLabel: fallbackSym.includes('SET') ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
-      lastTradeDate: fb?.lastTradeDate ?? '2026-12-15',
-      lastRawClose: fb?.lastRawClose ?? (fallbackSym.includes('SET') ? 1476.4 : 6118.2),
-      pctChange: fb?.pctChange ?? 0.42,
+      lastTradeDate: fb?.lastTradeDate ?? toIsoDate(new Date()),
+      lastRawClose: fb?.lastRawClose ?? 0,
+      pctChange: fb?.pctChange ?? 0,
       ema12: fb?.ema12 ?? 0,
       ema26: fb?.ema26 ?? 0,
-      cdcZone: fb?.cdcZone ?? 'GREEN',
-      regimeState: fb?.regimeState ?? 'BULLISH',
-      rsi14: fb?.rsi14 ?? 56.4,
+      cdcZone: fb?.cdcZone ?? 'LIGHT_BLUE',
+      regimeState: fb?.regimeState ?? 'BEARISH',
+      rsi14: fb?.rsi14 ?? 50,
     };
   };
 
@@ -428,7 +437,9 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
 
   if (source === 'postgres') {
     const meta = items.find((s) => s.symbol === symbol);
-    const ohlcvRes = await dbQuery<{
+    if (!meta) return null;
+
+    const ohlcvRes = await dbQueryStrict<{
       trade_date: Date | string;
       raw_open: string;
       raw_high: string;
@@ -447,96 +458,106 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
       [symbol],
     );
 
-    if (meta && ohlcvRes && ohlcvRes.rows.length > 0) {
-      const rawBars: RawBarInput[] = ohlcvRes.rows.map((r) => {
-        const o = Number(r.raw_open);
-        const h = Number(r.raw_high);
-        const l = Number(r.raw_low);
-        const c = Number(r.raw_close);
-        const ac = Number(r.adj_close);
-        const ratio = c > 0 ? ac / c : 1;
-        return {
-          time: toIsoDate(r.trade_date),
-          open: o,
-          high: h,
-          low: l,
-          close: c,
-          adjOpen: o * ratio,
-          adjHigh: h * ratio,
-          adjLow: l * ratio,
-          adjClose: ac,
-          volume: Number(r.volume ?? 0),
-        };
-      });
-
-      const bundle = computeFullSymbolBundle({
-        symbol: meta.symbol,
-        name: meta.name,
-        thaiName: meta.thaiName,
-        market: meta.market,
-        sector: meta.sector,
-        currency: meta.currency,
-        rawBars,
-        corporateActions: meta.corporateActionGuard.action
-          ? [meta.corporateActionGuard.action]
-          : [],
-        settings,
-      });
-
-      const sigRes = await dbQuery<{
-        id: string;
-        symbol: string;
-        trade_date: Date | string;
-        signal_type: string;
-        cdc_zone: CDCZone;
-        trigger_price: string;
-        suggested_stop_loss: string | null;
-        rsi14: string;
-        atr14: string;
-        notes: string;
-      }>(
-        `
-        SELECT id, symbol, trade_date, signal_type, cdc_zone,
-               trigger_price, suggested_stop_loss, rsi14, atr14, notes
-        FROM signals_log
-        WHERE symbol = $1
-        ORDER BY trade_date DESC
-        LIMIT 15
-        `,
-        [symbol],
-      );
-
-      const recentSignals: SignalLogRow[] =
-        sigRes && sigRes.rows.length > 0
-          ? sigRes.rows.map((r) => ({
-              id: String(r.id),
-              symbol: r.symbol,
-              market: meta.market,
-              currency: meta.currency,
-              tradeDate: toIsoDate(r.trade_date),
-              signalType: r.signal_type,
-              cdcZone: r.cdc_zone,
-              triggerPrice: Number(r.trigger_price),
-              suggestedStopLoss: r.suggested_stop_loss ? Number(r.suggested_stop_loss) : null,
-              rsi14: Number(r.rsi14),
-              atr14: Number(r.atr14),
-              notes: r.notes,
-            }))
-          : bundle.signalsLog.slice(-15).reverse();
-
+    if (ohlcvRes.rows.length === 0) {
       return {
         source: 'postgres',
         stock: meta,
-        bars: bundle.bars,
-        divergences: bundle.divergences,
-        recentSignals,
+        bars: [],
+        divergences: [],
+        recentSignals: [],
         settings,
         allSymbols,
       };
     }
+
+    const rawBars: RawBarInput[] = ohlcvRes.rows.map((r) => {
+      const o = Number(r.raw_open);
+      const h = Number(r.raw_high);
+      const l = Number(r.raw_low);
+      const c = Number(r.raw_close);
+      const ac = Number(r.adj_close);
+      const ratio = c > 0 ? ac / c : 1;
+      return {
+        time: toIsoDate(r.trade_date),
+        open: o,
+        high: h,
+        low: l,
+        close: c,
+        adjOpen: o * ratio,
+        adjHigh: h * ratio,
+        adjLow: l * ratio,
+        adjClose: ac,
+        volume: Number(r.volume ?? 0),
+      };
+    });
+
+    const bundle = computeFullSymbolBundle({
+      symbol: meta.symbol,
+      name: meta.name,
+      thaiName: meta.thaiName,
+      market: meta.market,
+      sector: meta.sector,
+      currency: meta.currency,
+      rawBars,
+      corporateActions: meta.corporateActionGuard.action
+        ? [meta.corporateActionGuard.action]
+        : [],
+      settings,
+    });
+
+    const sigRes = await dbQueryStrict<{
+      id: string;
+      symbol: string;
+      trade_date: Date | string;
+      signal_type: string;
+      cdc_zone: CDCZone;
+      trigger_price: string;
+      suggested_stop_loss: string | null;
+      rsi14: string;
+      atr14: string;
+      notes: string;
+    }>(
+      `
+      SELECT id, symbol, trade_date, signal_type, cdc_zone,
+             trigger_price, suggested_stop_loss, rsi14, atr14, notes
+      FROM signals_log
+      WHERE symbol = $1
+      ORDER BY trade_date DESC
+      LIMIT 15
+      `,
+      [symbol],
+    );
+
+    const recentSignals: SignalLogRow[] =
+      sigRes.rows.length > 0
+        ? sigRes.rows.map((r) => ({
+          id: String(r.id),
+          symbol: r.symbol,
+          market: meta.market,
+          currency: meta.currency,
+          tradeDate: toIsoDate(r.trade_date),
+          signalType: r.signal_type,
+          cdcZone: r.cdc_zone,
+          triggerPrice: Number(r.trigger_price),
+          suggestedStopLoss: r.suggested_stop_loss ? Number(r.suggested_stop_loss) : null,
+          rsi14: Number(r.rsi14),
+          atr14: Number(r.atr14),
+          notes: r.notes,
+        }))
+        : bundle.signalsLog.slice(-15).reverse();
+
+    return {
+      source: 'postgres',
+      stock: meta,
+      bars: bundle.bars,
+      divergences: bundle.divergences,
+      recentSignals,
+      settings,
+      allSymbols,
+    };
   }
 
-  // Fallback lookup
+  // Fallback lookup (used only when DATABASE_URL is not set)
   const bundles = computeFallbackBundles(settings);
   const found =
     bundles.find((b) => b.state.symbol === symbol) ??
@@ -564,7 +585,18 @@ export async function getSignalsHistory(): Promise<{
   source: 'postgres' | 'fallback';
   logs: SignalLogRow[];
 }> {
-  const res = await dbQuery<{
+  if (!hasDatabaseUrl()) {
+    const { settings } = await getSettings();
+    const bundles = computeFallbackBundles(settings).filter((b) => b.state.market !== 'INDEX');
+    const allLogs = bundles
+      .flatMap((b) => b.signalsLog)
+      .sort((a, b) => b.tradeDate.localeCompare(a.tradeDate))
+      .slice(0, 60);
+
+    return { source: 'fallback', logs: allLogs };
+  }
+
+  const res = await dbQueryStrict<{
     id: string;
     symbol: string;
     market: WatchlistMarket;
@@ -590,34 +622,23 @@ export async function getSignalsHistory(): Promise<{
     `,
   );
 
-  if (res && res.rows.length > 0) {
-    return {
-      source: 'postgres',
-      logs: res.rows.map((r) => ({
-        id: String(r.id),
-        symbol: r.symbol,
-        market: r.market,
-        currency: r.currency,
-        tradeDate: toIsoDate(r.trade_date),
-        signalType: r.signal_type,
-        cdcZone: r.cdc_zone,
-        triggerPrice: Number(r.trigger_price),
-        suggestedStopLoss: r.suggested_stop_loss ? Number(r.suggested_stop_loss) : null,
-        rsi14: Number(r.rsi14),
-        atr14: Number(r.atr14),
-        notes: r.notes,
-      })),
-    };
-  }
-
-  const { settings } = await getSettings();
-  const bundles = computeFallbackBundles(settings).filter((b) => b.state.market !== 'INDEX');
-  const allLogs = bundles
-    .flatMap((b) => b.signalsLog)
-    .sort((a, b) => b.tradeDate.localeCompare(a.tradeDate))
-    .slice(0, 60);
-
-  return { source: 'fallback', logs: allLogs };
+  return {
+    source: 'postgres',
+    logs: res.rows.map((r) => ({
+      id: String(r.id),
+      symbol: r.symbol,
+      market: r.market,
+      currency: r.currency,
+      tradeDate: toIsoDate(r.trade_date),
+      signalType: r.signal_type,
+      cdcZone: r.cdc_zone,
+      triggerPrice: Number(r.trigger_price),
+      suggestedStopLoss: r.suggested_stop_loss ? Number(r.suggested_stop_loss) : null,
+      rsi14: Number(r.rsi14),
+      atr14: Number(r.atr14),
+      notes: r.notes,
+    })),
+  };
 }
 
 export async function addWatchlistSymbol(input: {
@@ -634,7 +655,18 @@ export async function addWatchlistSymbol(input: {
   const thaiName = input.thaiName?.trim() || name;
   const sector = input.sector?.trim() || 'Watchlist';
 
-  const res = await dbQuery(
+  if (!hasDatabaseUrl()) {
+    addFallbackSymbol({
+      symbol: clean,
+      market: input.market,
+      name,
+      thaiName,
+      sector,
+    });
+    return { source: 'fallback', symbol: clean };
+  }
+
+  await dbQueryStrict(
     `
     INSERT INTO watchlist_symbols (symbol, name, thai_name, market, sector, currency, is_active)
     VALUES ($1, $2, $3, $4, $5, $6, TRUE)
@@ -649,18 +681,7 @@ export async function addWatchlistSymbol(input: {
     [clean, name, thaiName, input.market, sector, currency],
   );
 
-  if (res) {
-    return { source: 'postgres', symbol: clean };
-  }
-
-  addFallbackSymbol({
-    symbol: clean,
-    market: input.market,
-    name,
-    thaiName,
-    sector,
-  });
-  return { source: 'fallback', symbol: clean };
+  return { source: 'postgres', symbol: clean };
 }
 
 export async function removeWatchlistSymbol(symbol: string): Promise<{
@@ -668,10 +689,14 @@ export async function removeWatchlistSymbol(symbol: string): Promise<{
   removed: boolean;
 }> {
   const clean = symbol.trim().toUpperCase();
-  const res = await dbQuery(
+
+  if (!hasDatabaseUrl()) {
+    return { source: 'fallback', removed: removeFallbackSymbol(clean) };
+  }
+
+  const res = await dbQueryStrict(
     'UPDATE watchlist_symbols SET is_active = FALSE WHERE symbol = $1',
     [clean],
   );
-  if (res) return { source: 'postgres', removed: (res.rowCount ?? 0) > 0 };
-  return { source: 'fallback', removed: removeFallbackSymbol(clean) };
+  return { source: 'postgres', removed: (res.rowCount ?? 0) > 0 };
 }

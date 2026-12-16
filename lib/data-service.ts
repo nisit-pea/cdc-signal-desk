@@ -238,7 +238,7 @@ export async function getWatchlistStates(): Promise<{
         indices.push({
           symbol: b.state.symbol,
           label: b.state.name,
-          marketLabel: (r.symbol.includes('SET') || r.symbol.includes('TDEX')) ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
+          marketLabel: (b.state.symbol.includes('SET') || b.state.symbol.includes('TDEX')) ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
           lastTradeDate: b.state.lastTradeDate,
           lastRawClose: b.state.lastRawClose,
           pctChange: b.state.pctChange,
@@ -454,7 +454,7 @@ export async function getDashboardData(): Promise<DashboardPayload> {
     return {
       symbol: fb?.symbol ?? fallbackSym,
       label: fb?.name ?? (fallbackSym.includes('SET') ? 'SET Index' : 'S&P 500'),
-      marketLabel: (r.symbol.includes('SET') || r.symbol.includes('TDEX')) ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
+      marketLabel: (fallbackSym.includes('SET') || fallbackSym.includes('TDEX')) ? 'ตลาดหุ้นไทย (SET)' : 'ตลาดหุ้นสหรัฐฯ (US)',
       lastTradeDate: fb?.lastTradeDate ?? toIsoDate(new Date()),
       lastRawClose: fb?.lastRawClose ?? 0,
       pctChange: fb?.pctChange ?? 0,

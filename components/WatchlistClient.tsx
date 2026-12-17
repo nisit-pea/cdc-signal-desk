@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowDownUp, Plus, Search, Trash2, X } from 'lucide-react';
@@ -90,6 +90,19 @@ export function WatchlistClient({
   const [zoneFilter, setZoneFilter] = useState<string>(initialZone.toUpperCase());
   const [signalFilter, setSignalFilter] = useState<string>(initialSignal.toUpperCase());
   const [search, setSearch] = useState('');
+  const [sectorFilter, setSectorFilter] = useState<string | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sec = params.get('sector');
+    const mkt = params.get('market')?.toUpperCase();
+    if (sec && sec.trim()) {
+      setSectorFilter(sec.trim());
+    }
+    if (mkt === 'SET' || mkt === 'US' || mkt === 'CRYPTO') {
+      setMarketFilter(mkt);
+    }
+  }, []);
   const [sortKey, setSortKey] = useState<SortKey>('cdcZone');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
@@ -136,6 +149,13 @@ export function WatchlistClient({
     return items
       .filter((s) => {
         if (marketFilter !== 'ALL' && s.market !== marketFilter) return false;
+        if (
+          sectorFilter &&
+          ((s.sector || 'General').trim() || 'General').toLowerCase() !==
+          sectorFilter.toLowerCase()
+        ) {
+          return false;
+        }
         if (zoneFilter !== 'ALL' && s.cdcZone !== zoneFilter) return false;
         if (signalFilter !== 'ALL') {
           if (signalFilter === 'BUY_SIGNAL') {
@@ -193,7 +213,7 @@ export function WatchlistClient({
         }
         return sortDir === 'asc' ? diff : -diff;
       });
-  }, [items, marketFilter, zoneFilter, signalFilter, search, sortKey, sortDir]);
+  }, [items, marketFilter, sectorFilter, zoneFilter, signalFilter, search, sortKey, sortDir]);
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -304,6 +324,18 @@ export function WatchlistClient({
                 </button>
               ))}
             </div>
+
+            {sectorFilter && (
+              <button
+                type="button"
+                onClick={() => setSectorFilter(null)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-primary)] px-3 py-1 type-label-md text-[var(--color-on-primary)] hover:bg-[var(--color-primary-hover)] cursor-pointer ui-transition"
+                title="ล้างตัวกรองกลุ่มอุตสาหกรรม"
+              >
+                <span>กลุ่ม: {sectorFilter}</span>
+                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </button>
+            )}
 
             <span className="rounded-full bg-[var(--color-primary-tint)] px-3 py-1 type-mono-sm text-[var(--color-on-primary-tint)]">
               {filtered.length} / {items.length} รายการ

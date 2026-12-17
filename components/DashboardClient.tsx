@@ -17,6 +17,7 @@ import {
   StateSignalPill,
   ZoneBadge,
 } from '@/components/Badges';
+import { SectorHeatmap } from '@/components/SectorHeatmap';
 import { useTheme } from '@/components/ThemeProvider';
 import {
   formatIndexPoints,
@@ -458,6 +459,13 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
           </div>
         </div>
       </section>
+
+      {/* Phase 4.1: Sector Heatmap */}
+      <SectorHeatmap
+        items={initialData.actionableFeed}
+        marketFilter={marketFilter}
+        onMarketChange={setMarketFilter}
+      />
     </div>
   );
 }

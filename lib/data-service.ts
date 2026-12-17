@@ -804,6 +804,23 @@ export async function getSignalsHistory(): Promise<{
   };
 }
 
+function normalizeWatchlistSymbol(raw: string, market: MarketCode): string {
+  let clean = raw.trim().toUpperCase().replace(/\s+/g, '');
+  clean = clean.replace(/[^A-Z0-9.^_-]/g, '');
+  if (!clean) return '';
+
+  if (market === 'SET' && !clean.startsWith('^')) {
+    clean = clean.replace(/\.+$/, '');
+    if (clean.endsWith('.BK')) return clean;
+    if (clean.endsWith('BK') && clean.length > 2) {
+      return `${clean.slice(0, -2)}.BK`;
+    }
+    return `${clean}.BK`;
+  }
+
+  return clean;
+}
+
 export async function addWatchlistSymbol(input: {
   symbol: string;
   market: MarketCode;
@@ -811,7 +828,7 @@ export async function addWatchlistSymbol(input: {
   thaiName?: string;
   sector?: string;
 }): Promise<{ source: 'postgres' | 'fallback'; symbol: string }> {
-  const clean = input.symbol.trim().toUpperCase().replace(/[^A-Z0-9.^_-]/g, '');
+  const clean = normalizeWatchlistSymbol(input.symbol, input.market);
   if (!clean) throw new Error('Invalid stock symbol');
   const currency = input.market === 'SET' ? 'THB' : 'USD';
   const name = input.name?.trim() || clean;

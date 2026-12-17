@@ -1,3 +1,4 @@
+import { revalidatePath } from 'next/cache';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   addWatchlistSymbol,
@@ -53,6 +54,8 @@ export async function POST(request: NextRequest) {
     });
     const updated = await getWatchlistStates();
 
+    revalidatePath('/watchlist');
+    revalidatePath('/');
     return NextResponse.json({ ...result, items: updated.items }, { status: 201 });
   } catch (err) {
     return NextResponse.json(
@@ -70,6 +73,8 @@ export async function DELETE(request: NextRequest) {
     }
     const result = await removeWatchlistSymbol(symbol);
     const updated = await getWatchlistStates();
+    revalidatePath('/watchlist');
+    revalidatePath('/');
     return NextResponse.json({ ...result, items: updated.items });
   } catch (err) {
     return NextResponse.json(

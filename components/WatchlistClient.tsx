@@ -2,7 +2,8 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowDownUp, Plus, Search, X } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { ArrowDownUp, Plus, Search, Trash2, X } from 'lucide-react';
 import {
   CorporateActionBadge,
   MarketTag,
@@ -100,6 +101,35 @@ export function WatchlistClient({
   const [newSector, setNewSector] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const router = useRouter();
+  const [deletingSymbol, setDeletingSymbol] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const handleDelete = async (symbol: string) => {
+    const confirmed = window.confirm(
+      `ยืนยันลบ ${symbol} ออกจาก Watchlist?\n(ระบบจะปิดการติดตามชั่วคราว โดยยังเก็บประวัติกราฟและสัญญาณเดิมไว้)`,
+    );
+    if (!confirmed) return;
+
+    setDeletingSymbol(symbol);
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/watchlist?symbol=${encodeURIComponent(symbol)}`, {
+        method: 'DELETE',
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setActionError(json.error || `ไม่สามารถลบ ${symbol} ได้`);
+      } else {
+        if (Array.isArray(json.items)) setItems(json.items);
+        router.refresh();
+      }
+    } catch {
+      setActionError('เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์');
+    } finally {
+      setDeletingSymbol(null);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -196,6 +226,7 @@ export function WatchlistClient({
         setFormError(json.error || 'ไม่สามารถเพิ่มรายการได้');
       } else {
         if (Array.isArray(json.items)) setItems(json.items);
+        router.refresh();
         setNewSymbol('');
         setNewName('');
         setNewSector('');
@@ -337,6 +368,19 @@ export function WatchlistClient({
         </div>
 
         {/* Financial Table */}
+        {actionError && (
+          <div className="flex items-center justify-between rounded-[16px] bg-[var(--zone-red-tint)] px-4 py-2.5 type-body-sm text-[var(--zone-red-on-tint)]">
+            <span>{actionError}</span>
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              className="ml-3 hover:opacity-80 cursor-pointer"
+              aria-label="ปิดข้อความแจ้งเตือน"
+            >
+              <X className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+          </div>
+        )}
         <div className="overflow-x-auto -mx-6 px-6">
           <table className="w-full min-w-[1080px] border-collapse">
             <thead>
@@ -549,6 +593,16 @@ export function WatchlistClient({
                           >
                             {canPlanBuy ? 'วางแผนเข้าซื้อ' : 'ดูรายละเอียด'}
                           </Link>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(s.symbol)}
+                            disabled={deletingSymbol === s.symbol}
+                            title={`ลบ ${s.symbol} ออกจาก Watchlist`}
+                            aria-label={`ลบ ${s.symbol} ออกจาก Watchlist`}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-muted)] hover:border-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50 cursor-pointer ui-transition"
+                          >
+                            <Trash2 className="h-4 w-4" strokeWidth={1.5} />
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -636,6 +690,11 @@ export function WatchlistClient({
                   required
                   autoFocus
                 />
+                {newMarket === 'SET' && (
+                  <p className="type-body-sm text-[var(--color-muted)] mt-1">
+                    พิมพ์แค่ชื่อย่อได้ เช่น SCB ระบบจะเติม .BK ให้อัตโนมัติ
+                  </p>
+                )}
               </div>
 
               <div>

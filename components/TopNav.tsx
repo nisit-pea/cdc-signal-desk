@@ -12,6 +12,7 @@ import {
   SlidersHorizontal,
   Sun,
   TableProperties,
+  Wallet,
 } from 'lucide-react';
 import { useTheme } from '@/components/ThemeProvider';
 
@@ -28,6 +29,12 @@ const NAV_LINKS = [
     label: 'เจาะลึกหุ้น',
     match: (p: string) => p.startsWith('/stock'),
     icon: LineChart,
+  },
+  {
+    href: '/demo-portfolio',
+    label: 'พอร์ตจำลอง',
+    match: (p: string) => p.startsWith('/demo-portfolio'),
+    icon: Wallet,
   },
   {
     href: '/history',
@@ -83,11 +90,10 @@ export function TopNav() {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 type-label-lg whitespace-nowrap ui-transition ${
-                  active
-                    ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-                    : 'bg-transparent text-[var(--color-muted)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-ink)]'
-                }`}
+                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 type-label-lg whitespace-nowrap ui-transition ${active
+                  ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                  : 'bg-transparent text-[var(--color-muted)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-ink)]'
+                  }`}
               >
                 <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} />
                 <span>{item.label}</span>

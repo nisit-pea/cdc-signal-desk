@@ -61,7 +61,8 @@ jobs:
             engine/regime.py \
             engine/stage_weekly.py \
             engine/backtest_phase1.py \
-            engine/run_pipeline.py
+            engine/run_pipeline.py \
+            engine/paper_trader.py
 
       - name: Run Python Signal Engine (5Y History -> PostgreSQL Upsert)
         env:
@@ -94,3 +95,6 @@ jobs:
             --sink postgres \
             --period 5y \
             --bars 2000
+
+          echo "Running Auto Paper-Trading for market=${TARGET_MARKET}"
+          .venv/bin/python -m engine.paper_trader "${TARGET_MARKET}"

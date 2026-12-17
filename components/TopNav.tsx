@@ -73,12 +73,12 @@ export function TopNav() {
               </span>
             </div>
             <p className="hidden lg:block type-label-md text-[var(--color-muted)]">
-              SET &amp; US ActionZone · Wilder&apos;s RSI
+              SET · US · CRYPTO ActionZone · Wilder&apos;s RSI
             </p>
           </div>
         </Link>
 
-        {/* 5 Capsule Navigation Pills */}
+        {/* 6 Capsule Navigation Pills */}
         <nav
           aria-label="Primary navigation"
           className="flex items-center gap-1 overflow-x-auto py-1"

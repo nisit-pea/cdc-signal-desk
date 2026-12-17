@@ -24,8 +24,18 @@ import {
   formatPrice,
   formatSignedPct,
 } from '@/lib/format';
-import type { DashboardPayload, MarketCode } from '@/lib/types';
+import type { DashboardPayload, MarketCode, WatchlistMarket } from '@/lib/types';
 import { CDC_ZONE_ORDER, CDC_ZONES, getZoneSolidColor } from '@/lib/zones';
+
+function formatAssetPrice(value: number, currency: 'THB' | 'USD', market: WatchlistMarket): string {
+  if (market !== 'CRYPTO') return formatPrice(value, currency);
+  if (!Number.isFinite(value) || value === 0) return '$0.00';
+  const maxDigits = value >= 100 ? 2 : value >= 1 ? 4 : 8;
+  return `$${value.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: maxDigits,
+  })}`;
+}
 
 export function DashboardClient({ initialData }: { initialData: DashboardPayload }) {
   const [marketFilter, setMarketFilter] = useState<'ALL' | MarketCode>('ALL');
@@ -83,7 +93,7 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
             href="/watchlist"
             className="inline-flex h-10 items-center gap-2 rounded-full bg-white text-slate-950 hover:bg-white/90 dark:bg-white/15 dark:text-white dark:border dark:border-white/25 dark:hover:bg-white/25 px-5 type-label-lg ui-transition"
           >
-            <span>เปิดสแกนหุ้นทั้งหมด</span>
+            <span>เปิดสแกนทั้งหมด</span>
             <ArrowRight className="h-4 w-4" strokeWidth={1.5} />
           </Link>
         </div>
@@ -222,18 +232,17 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
               </p>
             </div>
 
-            {/* Capsule Filter: ทั้งหมด / SET / US */}
-            <div className="inline-flex items-center rounded-full bg-[var(--color-surface-subtle)] p-1">
-              {(['ALL', 'SET', 'US'] as const).map((mkt) => (
+            {/* Capsule Filter: ทั้งหมด / SET / US / CRYPTO */}
+            <div className="inline-flex flex-wrap items-center rounded-full bg-[var(--color-surface-subtle)] p-1">
+              {(['ALL', 'SET', 'US', 'CRYPTO'] as const).map((mkt) => (
                 <button
                   key={mkt}
                   type="button"
                   onClick={() => setMarketFilter(mkt)}
-                  className={`rounded-full px-4 py-1.5 type-label-md cursor-pointer ui-transition ${
-                    marketFilter === mkt
-                      ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-                      : 'text-[var(--color-ink)] hover:text-[var(--color-primary)]'
-                  }`}
+                  className={`rounded-full px-4 py-1.5 type-label-md cursor-pointer ui-transition ${marketFilter === mkt
+                    ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                    : 'text-[var(--color-ink)] hover:text-[var(--color-primary)]'
+                    }`}
                 >
                   {mkt === 'ALL' ? 'ทั้งหมด' : mkt}
                 </button>
@@ -274,6 +283,25 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
                           stock.activeSignal === 'EXIT_SIGNAL'
                         }
                       />
+                      {stock.mansfieldRs != null && (
+                        <span
+                          title={`Mansfield RS (52W) เทียบ ${stock.mansfieldRsBenchmark ?? 'Benchmark'}`}
+                          className="inline-flex items-center rounded-full px-2.5 py-0.5 type-mono-sm whitespace-nowrap"
+                          style={{
+                            backgroundColor:
+                              stock.mansfieldRs >= 0
+                                ? 'var(--zone-green-tint)'
+                                : 'var(--zone-red-tint)',
+                            color:
+                              stock.mansfieldRs >= 0
+                                ? 'var(--zone-green-on-tint)'
+                                : 'var(--zone-red-on-tint)',
+                          }}
+                        >
+                          RS {stock.mansfieldRs >= 0 ? '+' : ''}
+                          {stock.mansfieldRs.toFixed(1)}
+                        </span>
+                      )}
                       {stock.corporateActionGuard.flaggedWithin14Days &&
                         stock.corporateActionGuard.badgeText && (
                           <CorporateActionBadge
@@ -289,7 +317,7 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
                       </span>{' '}
                       · Stop{' '}
                       <span className="type-mono-sm text-[var(--color-danger)]">
-                        {formatPrice(stock.suggestedStopLoss, stock.currency)}
+                        {formatAssetPrice(stock.suggestedStopLoss, stock.currency, stock.market)}
                       </span>
                     </p>
                   </div>
@@ -297,7 +325,7 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
                   <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
                     <div className="text-left sm:text-right">
                       <div className="type-mono-md text-[var(--color-ink)]">
-                        {formatPrice(stock.lastRawClose, stock.currency)}
+                        {formatAssetPrice(stock.lastRawClose, stock.currency, stock.market)}
                       </div>
                       <div
                         className="type-mono-sm"
@@ -311,11 +339,10 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
 
                     <Link
                       href={`/stock/${encodeURIComponent(stock.symbol)}`}
-                      className={`inline-flex h-10 items-center rounded-full px-4 type-label-lg ui-transition ${
-                        isBuyAction
-                          ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:bg-[var(--color-primary-hover)]'
-                          : 'border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)]'
-                      }`}
+                      className={`inline-flex h-10 items-center rounded-full px-4 type-label-lg ui-transition ${isBuyAction
+                        ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:bg-[var(--color-primary-hover)]'
+                        : 'border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)]'
+                        }`}
                     >
                       {isBuyAction ? 'วางแผนเข้าซื้อ' : 'ดูรายละเอียด'}
                     </Link>
@@ -333,11 +360,11 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
               <div>
                 <h2 className="type-headline-md text-[var(--color-ink)]">สัดส่วน 6 โซนสี CDC</h2>
                 <p className="type-body-sm text-[var(--color-muted)]">
-                  Watchlist ({marketFilter === 'ALL' ? 'SET + US' : marketFilter})
+                  Watchlist ({marketFilter === 'ALL' ? 'SET + US + CRYPTO' : marketFilter})
                 </p>
               </div>
               <span className="rounded-full bg-[var(--color-surface-subtle)] px-3 py-1 type-mono-sm text-[var(--color-ink)]">
-                {scopedTotal} หุ้น
+                {scopedTotal} รายการ
               </span>
             </div>
 
@@ -364,7 +391,7 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
                       ))}
                   </Pie>
                   <Tooltip
-                    formatter={(value: number, name: string) => [`${value} หุ้น`, name]}
+                    formatter={(value: number, name: string) => [`${value} รายการ`, name]}
                     contentStyle={{
                       backgroundColor: 'var(--color-surface)',
                       border: '1px solid var(--color-hairline)',

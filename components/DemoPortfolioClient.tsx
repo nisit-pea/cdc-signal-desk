@@ -67,8 +67,21 @@ interface ClosedTrade {
     initialRiskAmount: number;
     entryFee: number;
     exitFee: number;
+    stageSizeMult: number | null;
+    weeklySubstage: string | null;
+    regimeLabel: string | null;
     realizedPnl: number;
     rMultiple: number;
+}
+
+interface BreakdownRow {
+    key: string;
+    label: string;
+    closedCount: number;
+    openCount: number;
+    winRatePct: number;
+    avgR: number;
+    realizedPnl: number;
 }
 
 interface DemoTx {
@@ -145,6 +158,137 @@ function fmtPrice(val: number, currency: 'THB' | 'USD', market: AccountId): stri
         minimumFractionDigits: 2,
         maximumFractionDigits: maxDigits,
     })}`;
+}
+
+function buildBreakdown(
+    closedTrades: ClosedTrade[],
+    openTrades: OpenTrade[],
+    keyFn: (t: { signalTag: string; weeklySubstage: string | null }) => string,
+    labelFn: (k: string) => string,
+    toViewCurrency: (val: number, curr: 'THB' | 'USD') => number,
+): BreakdownRow[] {
+    const map = new Map<
+        string,
+        { closedCount: number; wins: number; rSum: number; pnlSum: number; openCount: number }
+    >();
+
+    const ensure = (k: string) => {
+        let entry = map.get(k);
+        if (!entry) {
+            entry = { closedCount: 0, wins: 0, rSum: 0, pnlSum: 0, openCount: 0 };
+            map.set(k, entry);
+        }
+        return entry;
+    };
+
+    for (const t of closedTrades) {
+        const k = keyFn(t);
+        const e = ensure(k);
+        e.closedCount += 1;
+        if (t.realizedPnl > 0) e.wins += 1;
+        e.rSum += t.rMultiple;
+        e.pnlSum += toViewCurrency(t.realizedPnl, t.currency);
+    }
+
+    for (const t of openTrades) {
+        const k = keyFn(t);
+        const e = ensure(k);
+        e.openCount += 1;
+    }
+
+    return Array.from(map.entries())
+        .map(([key, v]) => ({
+            key,
+            label: labelFn(key),
+            closedCount: v.closedCount,
+            openCount: v.openCount,
+            winRatePct: v.closedCount > 0 ? (v.wins / v.closedCount) * 100 : 0,
+            avgR: v.closedCount > 0 ? v.rSum / v.closedCount : 0,
+            realizedPnl: v.pnlSum,
+        }))
+        .sort((a, b) => b.realizedPnl - a.realizedPnl || b.closedCount - a.closedCount || b.openCount - a.openCount);
+}
+
+function BreakdownTableCard({
+    title,
+    subtitle,
+    rows,
+    currency,
+}: {
+    title: string;
+    subtitle: string;
+    rows: BreakdownRow[];
+    currency: 'THB' | 'USD';
+}) {
+    return (
+        <div className="card-primary space-y-3">
+            <div>
+                <h2 className="type-title-md text-[var(--color-ink)]">{title}</h2>
+                <p className="type-body-sm text-[var(--color-muted)]">{subtitle}</p>
+            </div>
+            <div className="overflow-x-auto -mx-6 px-6">
+                <table className="w-full min-w-[420px] border-collapse">
+                    <thead>
+                        <tr className="bg-[var(--color-surface-subtle)] text-[var(--color-muted)] type-label-md">
+                            <th className="rounded-l-2xl py-2.5 px-3 text-left font-medium">กลุ่ม</th>
+                            <th className="py-2.5 px-3 text-right font-medium">ปิด (เปิด)</th>
+                            <th className="py-2.5 px-3 text-right font-medium">Win%</th>
+                            <th className="py-2.5 px-3 text-right font-medium">Avg R</th>
+                            <th className="rounded-r-2xl py-2.5 px-3 text-right font-medium">Realized PnL</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows.length === 0 ? (
+                            <tr>
+                                <td colSpan={5} className="py-7 text-center type-body-sm text-[var(--color-muted)]">
+                                    ยังไม่มีข้อมูลสถิติไม้เทรดในหมวดนี้
+                                </td>
+                            </tr>
+                        ) : (
+                            rows.map((r) => (
+                                <tr key={r.key} className="border-b border-[var(--color-hairline)]">
+                                    <td className="py-2.5 px-3 type-mono-sm text-[var(--color-ink)]">{r.label}</td>
+                                    <td className="py-2.5 px-3 text-right type-mono-sm text-[var(--color-ink)]">
+                                        {r.closedCount}{' '}
+                                        <span className="text-[var(--color-muted)]">({r.openCount})</span>
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right type-mono-sm text-[var(--color-ink)]">
+                                        {r.closedCount > 0 ? `${r.winRatePct.toFixed(1)}%` : '—'}
+                                    </td>
+                                    <td
+                                        className="py-2.5 px-3 text-right type-mono-sm"
+                                        style={{
+                                            color:
+                                                r.closedCount === 0
+                                                    ? 'var(--color-muted)'
+                                                    : r.avgR >= 0
+                                                        ? 'var(--color-positive)'
+                                                        : 'var(--color-negative)',
+                                        }}
+                                    >
+                                        {r.closedCount > 0 ? `${r.avgR >= 0 ? '+' : ''}${r.avgR.toFixed(2)}R` : '—'}
+                                    </td>
+                                    <td
+                                        className="py-2.5 px-3 text-right type-mono-sm"
+                                        style={{
+                                            color:
+                                                r.closedCount === 0
+                                                    ? 'var(--color-muted)'
+                                                    : r.realizedPnl >= 0
+                                                        ? 'var(--color-positive)'
+                                                        : 'var(--color-negative)',
+                                        }}
+                                    >
+                                        {r.closedCount > 0 ? fmtSignedMoney(r.realizedPnl, currency) : '—'}
+                                    </td>
+                                </tr>
+                            ))
+                        )}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
 }
 
 function EquityCurveSvg({
@@ -299,6 +443,20 @@ export function DemoPortfolioClient() {
                 openTrades: data.openTrades.filter((t) => t.accountId === activeTab),
                 closedTrades: data.closedTrades.filter((t) => t.accountId === activeTab),
                 transactions: data.transactions.filter((t) => t.accountId === activeTab),
+                bySignal: buildBreakdown(
+                    data.closedTrades.filter((t) => t.accountId === activeTab),
+                    data.openTrades.filter((t) => t.accountId === activeTab),
+                    (t) => t.signalTag || 'UNKNOWN',
+                    (k) => k,
+                    (v) => v,
+                ),
+                byStage: buildBreakdown(
+                    data.closedTrades.filter((t) => t.accountId === activeTab),
+                    data.openTrades.filter((t) => t.accountId === activeTab),
+                    (t) => t.weeklySubstage || 'N/A',
+                    (k) => (k === 'N/A' ? 'ไม่ระบุ Stage' : `Stage ${k}`),
+                    (v) => v,
+                ),
                 points,
             };
         }
@@ -364,6 +522,20 @@ export function DemoPortfolioClient() {
             openTrades: data.openTrades,
             closedTrades: data.closedTrades,
             transactions: data.transactions,
+            bySignal: buildBreakdown(
+                data.closedTrades,
+                data.openTrades,
+                (t) => t.signalTag || 'UNKNOWN',
+                (k) => k,
+                toThb,
+            ),
+            byStage: buildBreakdown(
+                data.closedTrades,
+                data.openTrades,
+                (t) => t.weeklySubstage || 'N/A',
+                (k) => (k === 'N/A' ? 'ไม่ระบุ Stage' : `Stage ${k}`),
+                toThb,
+            ),
             points,
         };
     }, [data, activeTab]);
@@ -528,6 +700,22 @@ export function DemoPortfolioClient() {
                             )}
                         </div>
                         <EquityCurveSvg points={view.points} currency={view.currency} />
+                    </div>
+
+                    {/* Portfolio Performance Breakdown by signal_tag & weekly_substage */}
+                    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                        <BreakdownTableCard
+                            title="วิเคราะห์ผลตามสัญญาณเข้า (signal_tag)"
+                            subtitle="เปรียบเทียบอัตราชนะ, Avg R และ Realized PnL แยกตามประเภทสัญญาณซื้อ"
+                            rows={view.bySignal}
+                            currency={view.currency}
+                        />
+                        <BreakdownTableCard
+                            title="วิเคราะห์ผลตาม Weekly Stage (weekly_substage)"
+                            subtitle="ตรวจสอบว่าเข้าเทรดใน Stage ใดให้ผลตอบแทนและความคุ้มค่า (R-Multiple) ดีที่สุด"
+                            rows={view.byStage}
+                            currency={view.currency}
+                        />
                     </div>
 
                     {/* Open Positions */}

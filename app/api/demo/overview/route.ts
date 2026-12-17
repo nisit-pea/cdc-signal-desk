@@ -91,13 +91,18 @@ export async function GET() {
                 initial_risk_amount: string;
                 entry_fee: string;
                 exit_fee: string;
+                stage_size_mult: string | null;
+                weekly_substage: string | null;
+                regime_label: string | null;
                 realized_pnl: string;
                 r_multiple: string;
             }>(
                 `
         SELECT id, account_id, symbol, market, currency, signal_tag,
                entry_date, entry_price, exit_date, exit_price, exit_reason,
-               qty, initial_risk_amount, entry_fee, exit_fee, realized_pnl, r_multiple
+               qty, initial_risk_amount, entry_fee, exit_fee,
+               stage_size_mult, weekly_substage, regime_label,
+               realized_pnl, r_multiple
         FROM demo_trades
         WHERE status = 'CLOSED'
         ORDER BY exit_date DESC, id DESC
@@ -200,6 +205,9 @@ export async function GET() {
             initialRiskAmount: toNum(r.initial_risk_amount),
             entryFee: toNum(r.entry_fee),
             exitFee: toNum(r.exit_fee),
+            stageSizeMult: r.stage_size_mult !== null ? toNum(r.stage_size_mult) : null,
+            weeklySubstage: r.weekly_substage,
+            regimeLabel: r.regime_label,
             realizedPnl: toNum(r.realized_pnl),
             rMultiple: toNum(r.r_multiple),
         }));

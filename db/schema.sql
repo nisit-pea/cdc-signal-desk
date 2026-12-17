@@ -134,8 +134,15 @@ CREATE TABLE IF NOT EXISTS indicator_states (
     gate_status                 TEXT
                                     CHECK (gate_status IN (
                                         'PASS', 'CHOP_GATED', 'STAGE_VETO', 'BLACKOUT_XD', 'BLACKOUT_SPLIT', 'INSUFFICIENT_HISTORY'
-                                    ))
+                                    )),
+    -- Phase 3: Weekly Mansfield Relative Strength (52W vs Market Benchmark)
+    mansfield_rs                NUMERIC(10, 4),
+    mansfield_rs_benchmark      TEXT
 );
+
+ALTER TABLE indicator_states
+    ADD COLUMN IF NOT EXISTS mansfield_rs NUMERIC(10, 4),
+    ADD COLUMN IF NOT EXISTS mansfield_rs_benchmark TEXT;
 
 CREATE TABLE IF NOT EXISTS signals_log (
     id                  BIGSERIAL PRIMARY KEY,
@@ -168,3 +175,153 @@ CREATE TABLE IF NOT EXISTS signals_log (
 
 CREATE INDEX IF NOT EXISTS idx_signals_log_date_desc
     ON signals_log (trade_date DESC, id DESC);
+
+-- ============================================================================
+-- Phase 2: Auto Paper-Trading Portfolio (SET / US / CRYPTO Forward-Only)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS demo_accounts (
+    account_id      TEXT PRIMARY KEY CHECK (account_id IN ('SET', 'US', 'CRYPTO')),
+    market          TEXT NOT NULL CHECK (market IN ('SET', 'US', 'CRYPTO')),
+    currency        TEXT NOT NULL CHECK (currency IN ('THB', 'USD')),
+    initial_capital NUMERIC(18, 4) NOT NULL CHECK (initial_capital > 0),
+    cash_balance    NUMERIC(18, 4) NOT NULL CHECK (cash_balance >= 0),
+    started_at      DATE NOT NULL DEFAULT CURRENT_DATE,
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS demo_trades (
+    id                  BIGSERIAL PRIMARY KEY,
+    account_id          TEXT NOT NULL REFERENCES demo_accounts (account_id) ON DELETE CASCADE,
+    symbol              TEXT NOT NULL,
+    market              TEXT NOT NULL CHECK (market IN ('SET', 'US', 'CRYPTO')),
+    currency            TEXT NOT NULL CHECK (currency IN ('THB', 'USD')),
+    status              TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'CLOSED')),
+    signal_tag          TEXT NOT NULL,
+    entry_date          DATE NOT NULL,
+    entry_price         NUMERIC(18, 8) NOT NULL,
+    initial_stop_loss   NUMERIC(18, 8) NOT NULL,
+    current_stop_loss   NUMERIC(18, 8) NOT NULL,
+    qty                 NUMERIC(18, 8) NOT NULL CHECK (qty > 0),
+    initial_risk_amount NUMERIC(18, 4) NOT NULL DEFAULT 0,
+    entry_fee           NUMERIC(18, 4) NOT NULL DEFAULT 0,
+    stage_size_mult     NUMERIC(6, 4),
+    weekly_substage     TEXT,
+    regime_label        TEXT,
+    exit_date           DATE,
+    exit_price          NUMERIC(18, 8),
+    exit_reason         TEXT,
+    exit_fee            NUMERIC(18, 4) DEFAULT 0,
+    realized_pnl        NUMERIC(18, 4),
+    r_multiple          NUMERIC(10, 4),
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_demo_trades_open_symbol
+    ON demo_trades (account_id, symbol)
+    WHERE status = 'OPEN';
+
+CREATE INDEX IF NOT EXISTS idx_demo_trades_account_status
+    ON demo_trades (account_id, status, entry_date DESC);
+
+CREATE TABLE IF NOT EXISTS demo_transactions (
+    id            BIGSERIAL PRIMARY KEY,
+    account_id    TEXT NOT NULL REFERENCES demo_accounts (account_id) ON DELETE CASCADE,
+    trade_id      BIGINT REFERENCES demo_trades (id) ON DELETE SET NULL,
+    symbol        TEXT NOT NULL,
+    tx_date       DATE NOT NULL,
+    side          TEXT NOT NULL CHECK (side IN ('BUY', 'SELL')),
+    qty           NUMERIC(18, 8) NOT NULL CHECK (qty > 0),
+    raw_price     NUMERIC(18, 8) NOT NULL,
+    exec_price    NUMERIC(18, 8) NOT NULL,
+    slippage_bps  INTEGER NOT NULL DEFAULT 0,
+    fee           NUMERIC(18, 4) NOT NULL DEFAULT 0,
+    gross_amount  NUMERIC(18, 4) NOT NULL,
+    net_amount    NUMERIC(18, 4) NOT NULL,
+    signal_type   TEXT NOT NULL,
+    notes         TEXT,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_demo_transactions_account_date
+    ON demo_transactions (account_id, tx_date DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS demo_equity_snapshots (
+    account_id       TEXT NOT NULL REFERENCES demo_accounts (account_id) ON DELETE CASCADE,
+    snapshot_date    DATE NOT NULL,
+    cash_balance     NUMERIC(18, 4) NOT NULL,
+    market_value     NUMERIC(18, 4) NOT NULL DEFAULT 0,
+    total_equity     NUMERIC(18, 4) NOT NULL,
+    realized_pnl_cum NUMERIC(18, 4) NOT NULL DEFAULT 0,
+    unrealized_pnl   NUMERIC(18, 4) NOT NULL DEFAULT 0,
+    open_positions   INTEGER NOT NULL DEFAULT 0,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (account_id, snapshot_date)
+);
+
+INSERT INTO demo_accounts (account_id, market, currency, initial_capital, cash_balance, started_at)
+SELECT 'SET', 'SET', 'THB',
+       COALESCE((SELECT set_capital_thb FROM user_settings WHERE id = 1), 1000000),
+       COALESCE((SELECT set_capital_thb FROM user_settings WHERE id = 1), 1000000),
+       CURRENT_DATE
+ON CONFLICT (account_id) DO NOTHING;
+
+INSERT INTO demo_accounts (account_id, market, currency, initial_capital, cash_balance, started_at)
+SELECT 'US', 'US', 'USD',
+       COALESCE((SELECT us_capital_usd FROM user_settings WHERE id = 1), 10000),
+       COALESCE((SELECT us_capital_usd FROM user_settings WHERE id = 1), 10000),
+       CURRENT_DATE
+ON CONFLICT (account_id) DO NOTHING;
+
+INSERT INTO demo_accounts (account_id, market, currency, initial_capital, cash_balance, started_at)
+SELECT 'CRYPTO', 'CRYPTO', 'USD',
+       COALESCE((SELECT crypto_capital_usd FROM user_settings WHERE id = 1), 10000),
+       COALESCE((SELECT crypto_capital_usd FROM user_settings WHERE id = 1), 10000),
+       CURRENT_DATE
+ON CONFLICT (account_id) DO NOTHING;
+
+-- ============================================================================
+-- Phase 3: Weekly Strategy Backtest Persistence (A / B / C / D)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS backtest_runs (
+    id                     BIGSERIAL PRIMARY KEY,
+    ran_at                 TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    source                 TEXT NOT NULL,
+    market_filter          TEXT NOT NULL,
+    warmup_bars            INTEGER NOT NULL,
+    apply_blackout         BOOLEAN NOT NULL DEFAULT FALSE,
+    set_commission_pct     NUMERIC(8, 4),
+    us_commission_pct      NUMERIC(8, 4),
+    crypto_commission_pct  NUMERIC(8, 4),
+    slippage_bps_set       INTEGER,
+    slippage_bps_us        INTEGER,
+    slippage_bps_crypto    INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS backtest_results (
+    id                 BIGSERIAL PRIMARY KEY,
+    run_id             BIGINT NOT NULL REFERENCES backtest_runs (id) ON DELETE CASCADE,
+    market             TEXT NOT NULL CHECK (market IN ('SET', 'US', 'CRYPTO')),
+    currency           TEXT NOT NULL CHECK (currency IN ('THB', 'USD')),
+    variant            TEXT NOT NULL CHECK (variant IN ('A', 'B', 'C', 'D')),
+    label              TEXT NOT NULL,
+    symbols_count      INTEGER NOT NULL,
+    trades             INTEGER NOT NULL,
+    open_positions     INTEGER NOT NULL,
+    win_rate_pct       NUMERIC(8, 2) NOT NULL,
+    profit_factor      NUMERIC(12, 2),
+    expectancy_r       NUMERIC(10, 4) NOT NULL,
+    net_return_pct     NUMERIC(12, 2) NOT NULL,
+    max_drawdown_pct   NUMERIC(8, 2) NOT NULL,
+    blocked_stage      INTEGER NOT NULL DEFAULT 0,
+    blocked_chop       INTEGER NOT NULL DEFAULT 0,
+    blocked_history    INTEGER NOT NULL DEFAULT 0,
+    blocked_blackout   INTEGER NOT NULL DEFAULT 0,
+    short_study_count  INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (run_id, market, variant)
+);
+
+CREATE INDEX IF NOT EXISTS idx_backtest_results_run_market
+    ON backtest_results (run_id, market, variant);

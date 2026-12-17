@@ -72,6 +72,7 @@ GateStatus = Literal[
 
 _LONG_ENTRY_TYPES = frozenset({"BUY_SIGNAL", "FIRST_GREEN_BUY", "RE_ENTRY"})
 _DEFAULT_HISTORY_PERIOD = "5y"
+_DEFAULT_BATCH_SIZE = 25
 
 
 @dataclass(frozen=True, slots=True)
@@ -473,51 +474,64 @@ def build_signal_log_rows(
     return [dedup[k] for k in sorted(dedup.keys())]
 
 
-def fetch_ohlcv_yfinance(
-    symbol: str,
+def _chunk_sequence(items: Sequence[Any], chunk_size: int) -> list[list[Any]]:
+    """Split a sequence into fixed-size chunks (chunk_size >= 1)."""
+    size = max(1, int(chunk_size))
+    return [list(items[i : i + size]) for i in range(0, len(items), size)]
+
+
+def _extract_ticker_frame(raw: Any, yahoo_sym: str, single_ticker: bool, pd: Any) -> Any:
+    """Safely extract a single-ticker DataFrame from a `yf.download` result."""
+    if raw is None or raw.empty:
+        return None
+    if isinstance(raw.columns, pd.MultiIndex):
+        lvl0 = raw.columns.get_level_values(0)
+        if yahoo_sym in lvl0:
+            sub = raw[yahoo_sym]
+            return sub if not sub.empty else None
+        lvl1 = raw.columns.get_level_values(1)
+        if yahoo_sym in lvl1:
+            sub = raw.xs(yahoo_sym, axis=1, level=1)
+            return sub if not sub.empty else None
+        if single_ticker:
+            sub = raw.copy()
+            sub.columns = raw.columns.get_level_values(0)
+            return sub
+        return None
+    return raw if single_ticker else None
+
+
+def _parse_yfinance_ohlcv_frame(
+    raw: Any,
     market: str,
     *,
-    period: str = _DEFAULT_HISTORY_PERIOD,
+    yahoo_sym: str,
     preheat_bars: int = PHASE1_MAX_HISTORY_BARS,
     drop_unclosed_today: bool = True,
     now_utc: Optional[datetime] = None,
-) -> tuple[list[OHLCVBar], list[CorporateActionEvent]]:
-    """Fetch 5y daily OHLCV via `yfinance` (`auto_adjust=False`) with closed-bar guard."""
-    try:
-        import pandas as pd  # type: ignore[import-not-found]
-        import yfinance as yf  # type: ignore[import-not-found]
-    except ImportError as exc:
-        raise RuntimeError(
-            "Missing optional packages for --source yfinance. "
-            "Install via virtual env: pip install -r engine/requirements.txt"
-        ) from exc
+) -> list[OHLCVBar]:
+    """Parse a single-ticker yfinance DataFrame into deduplicated closed OHLCV bars."""
+    import pandas as pd  # type: ignore[import-not-found]
 
-    mkt = market.strip().upper()
-    yahoo_sym = to_yahoo_ticker(symbol, mkt)
-    raw = yf.download(
-        yahoo_sym,
-        period=period,
-        interval="1d",
-        auto_adjust=False,
-        progress=False,
-    )
     if raw is None or raw.empty:
-        return [], []
+        return []
 
-    if isinstance(raw.columns, pd.MultiIndex):
-        raw.columns = raw.columns.get_level_values(0)
+    frame = raw.copy()
+    if isinstance(frame.columns, pd.MultiIndex):
+        frame.columns = frame.columns.get_level_values(0)
 
     required_cols = ["Open", "High", "Low", "Close", "Adj Close", "Volume"]
-    missing = [c for c in required_cols if c not in raw.columns]
+    missing = [c for c in required_cols if c not in frame.columns]
     if missing:
         raise RuntimeError(f"{yahoo_sym}: missing yfinance columns {missing}")
 
-    df = raw[required_cols].dropna().copy()
+    df = frame[required_cols].dropna(subset=required_cols).copy()
     df = df[(df["Close"] > 0) & (df["Adj Close"] > 0)]
     if df.empty:
-        return [], []
+        return []
 
     df = df.sort_index()
+    mkt = market.strip().upper()
     ref_utc = now_utc or datetime.now(timezone.utc)
 
     dedup: dict[str, OHLCVBar] = {}
@@ -554,11 +568,89 @@ def fetch_ohlcv_yfinance(
     sorted_bars = [dedup[k] for k in sorted(dedup.keys())]
     if len(sorted_bars) > preheat_bars:
         sorted_bars = sorted_bars[-preheat_bars:]
+    return sorted_bars
 
-    if not sorted_bars or mkt == "CRYPTO" or yahoo_sym.startswith("^"):
-        return sorted_bars, []
 
-    min_bar_date = sorted_bars[0].time
+def _extract_actions_from_frame(
+    raw: Any,
+    market: str,
+    min_bar_date: str,
+) -> Optional[list[CorporateActionEvent]]:
+    """Extract XD/SPLIT actions directly from a yfinance DataFrame if action columns exist."""
+    import pandas as pd  # type: ignore[import-not-found]
+
+    if raw is None or raw.empty:
+        return None
+    frame = raw
+    if isinstance(frame.columns, pd.MultiIndex):
+        frame = frame.copy()
+        frame.columns = frame.columns.get_level_values(0)
+
+    has_div = "Dividends" in frame.columns
+    has_split = "Stock Splits" in frame.columns
+    if not has_div and not has_split:
+        return None
+
+    mkt = market.strip().upper()
+    currency_sym = "฿" if mkt == "SET" else "$"
+    actions: list[CorporateActionEvent] = []
+
+    if has_div:
+        div_series = frame["Dividends"].dropna()
+        for idx, raw_val in div_series.items():
+            div_val = float(raw_val or 0.0)
+            if not (math.isfinite(div_val) and div_val > 0.0):
+                continue
+            ex_iso = pd.Timestamp(idx).date().isoformat()
+            if ex_iso < min_bar_date:
+                continue
+            actions.append(
+                CorporateActionEvent(
+                    type="XD",
+                    ex_date=ex_iso,
+                    detail=f"{currency_sym}{div_val:.2f}/sh",
+                    raw_drop_amount=round(div_val, 4),
+                    source="YFINANCE",
+                )
+            )
+
+    if has_split:
+        split_series = frame["Stock Splits"].dropna()
+        for idx, raw_val in split_series.items():
+            split_val = float(raw_val or 0.0)
+            if not (math.isfinite(split_val) and split_val > 0.0):
+                continue
+            ex_iso = pd.Timestamp(idx).date().isoformat()
+            if ex_iso < min_bar_date:
+                continue
+            actions.append(
+                CorporateActionEvent(
+                    type="SPLIT",
+                    ex_date=ex_iso,
+                    detail=f"{split_val:g}:1",
+                    split_factor=round(split_val, 4),
+                    source="YFINANCE",
+                )
+            )
+
+    actions.sort(key=lambda a: (a.ex_date, a.type))
+    return actions
+
+
+def _fetch_yfinance_corporate_actions(
+    symbol: str,
+    yahoo_sym: str,
+    market: str,
+    min_bar_date: str,
+) -> list[CorporateActionEvent]:
+    """Fallback per-symbol fetch for Dividends & Stock Splits via `yf.Ticker().actions`."""
+    try:
+        import pandas as pd  # type: ignore[import-not-found]
+        import yfinance as yf  # type: ignore[import-not-found]
+    except ImportError:
+        return []
+
+    mkt = market.strip().upper()
     actions: list[CorporateActionEvent] = []
     try:
         act_df = yf.Ticker(yahoo_sym).actions
@@ -592,9 +684,146 @@ def fetch_ohlcv_yfinance(
                     )
     except Exception as exc:
         print(f"  [WARN] {symbol}: corporate actions fetch skipped ({exc})", file=sys.stderr)
+    return actions
 
-    return sorted_bars, actions
 
+def fetch_ohlcv_yfinance(
+    symbol: str,
+    market: str,
+    *,
+    period: str = _DEFAULT_HISTORY_PERIOD,
+    preheat_bars: int = PHASE1_MAX_HISTORY_BARS,
+    drop_unclosed_today: bool = True,
+    now_utc: Optional[datetime] = None,
+) -> tuple[list[OHLCVBar], list[CorporateActionEvent]]:
+    """Fetch 5y daily OHLCV via `yfinance` (`auto_adjust=False`) with closed-bar guard."""
+    try:
+        import yfinance as yf  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise RuntimeError(
+            "Missing optional packages for --source yfinance. "
+            "Install via virtual env: pip install -r engine/requirements.txt"
+        ) from exc
+
+    mkt = market.strip().upper()
+    yahoo_sym = to_yahoo_ticker(symbol, mkt)
+    raw = yf.download(
+        yahoo_sym,
+        period=period,
+        interval="1d",
+        auto_adjust=False,
+        actions=True,
+        progress=False,
+    )
+    if raw is None or raw.empty:
+        return [], []
+
+    sorted_bars = _parse_yfinance_ohlcv_frame(
+        raw,
+        mkt,
+        yahoo_sym=yahoo_sym,
+        preheat_bars=preheat_bars,
+        drop_unclosed_today=drop_unclosed_today,
+        now_utc=now_utc,
+    )
+    if not sorted_bars or mkt == "CRYPTO" or yahoo_sym.startswith("^"):
+        return sorted_bars, []
+
+    min_bar_date = sorted_bars[0].time
+    inline_actions = _extract_actions_from_frame(raw, mkt, min_bar_date)
+    if inline_actions is not None:
+        return sorted_bars, inline_actions
+    return sorted_bars, _fetch_yfinance_corporate_actions(symbol, yahoo_sym, mkt, min_bar_date)
+
+
+def fetch_ohlcv_yfinance_batch(
+    items: Sequence[WatchlistSymbol],
+    *,
+    period: str = _DEFAULT_HISTORY_PERIOD,
+    preheat_bars: int = PHASE1_MAX_HISTORY_BARS,
+    batch_size: int = _DEFAULT_BATCH_SIZE,
+    drop_unclosed_today: bool = True,
+    now_utc: Optional[datetime] = None,
+) -> dict[str, tuple[list[OHLCVBar], list[CorporateActionEvent]]]:
+    """Batch-download OHLCV + inline actions via `yf.download` in chunks (scales to SET100/US100).
+
+    Any symbol missing or empty in a batch chunk is left absent so the caller can fall back
+    to single-symbol `fetch_ohlcv_yfinance` with full per-symbol error reporting.
+    """
+    if not items:
+        return {}
+    try:
+        import pandas as pd  # type: ignore[import-not-found]
+        import yfinance as yf  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise RuntimeError(
+            "Missing optional packages for --source yfinance. "
+            "Install via virtual env: pip install -r engine/requirements.txt"
+        ) from exc
+
+    ref_utc = now_utc or datetime.now(timezone.utc)
+    results: dict[str, tuple[list[OHLCVBar], list[CorporateActionEvent]]] = {}
+
+    for chunk in _chunk_sequence(items, batch_size):
+        tickers = [it.yahoo_ticker for it in chunk]
+        single_ticker = len(tickers) == 1
+        try:
+            raw = yf.download(
+                tickers=tickers[0] if single_ticker else tickers,
+                period=period,
+                interval="1d",
+                auto_adjust=False,
+                actions=True,
+                group_by="ticker",
+                threads=True,
+                progress=False,
+            )
+        except Exception as exc:
+            print(
+                f"  [WARN] Batch download failed for {len(chunk)} ticker(s) ({exc}); "
+                "falling back to per-symbol fetch",
+                file=sys.stderr,
+            )
+            continue
+
+        if raw is None or raw.empty:
+            continue
+
+        for it in chunk:
+            try:
+                sub = _extract_ticker_frame(raw, it.yahoo_ticker, single_ticker, pd)
+                if sub is None:
+                    continue
+                bars = _parse_yfinance_ohlcv_frame(
+                    sub,
+                    it.market,
+                    yahoo_sym=it.yahoo_ticker,
+                    preheat_bars=preheat_bars,
+                    drop_unclosed_today=drop_unclosed_today,
+                    now_utc=ref_utc,
+                )
+                if not bars:
+                    continue
+                if it.market == "CRYPTO" or it.yahoo_ticker.startswith("^") or it.is_index:
+                    actions: list[CorporateActionEvent] = []
+                else:
+                    min_bar_date = bars[0].time
+                    inline = _extract_actions_from_frame(sub, it.market, min_bar_date)
+                    actions = (
+                        inline
+                        if inline is not None
+                        else _fetch_yfinance_corporate_actions(
+                            it.symbol, it.yahoo_ticker, it.market, min_bar_date
+                        )
+                    )
+                results[it.symbol] = (bars, actions)
+            except Exception as exc:
+                print(
+                    f"  [WARN] {it.symbol}: batch parse skipped ({exc}); will retry individually",
+                    file=sys.stderr,
+                )
+
+    return results
 
 def _generate_sample_bars(
     item: WatchlistSymbol,
@@ -1103,6 +1332,41 @@ def load_pg_corporate_actions(cur: Any, symbol: str) -> list[CorporateActionEven
     return events
 
 
+def load_pg_corporate_actions_bulk(
+    cur: Any, symbols: Sequence[str]
+) -> dict[str, list[CorporateActionEvent]]:
+    """Preload corporate actions for many symbols in a single query (eliminates N+1)."""
+    clean_syms = sorted({s.strip() for s in symbols if s and s.strip()})
+    if not clean_syms:
+        return {}
+    cur.execute(
+        """
+        SELECT symbol, ex_date, action_type, detail, raw_drop_amount, split_factor, source
+        FROM corporate_actions
+        WHERE symbol = ANY(%s)
+        ORDER BY symbol ASC, ex_date ASC, action_type ASC
+        """,
+        (clean_syms,),
+    )
+    grouped: dict[str, list[CorporateActionEvent]] = {s: [] for s in clean_syms}
+    for row in cur.fetchall():
+        sym = str(row[0]).strip()
+        ex_d = row[1].isoformat() if hasattr(row[1], "isoformat") else str(row[1])
+        act_type = "SPLIT" if str(row[2] or "").upper() == "SPLIT" else "XD"
+        src = "MANUAL" if str(row[6] or "").upper() == "MANUAL" else "YFINANCE"
+        grouped.setdefault(sym, []).append(
+            CorporateActionEvent(
+                type=act_type,
+                ex_date=ex_d,
+                detail=str(row[3] or act_type),
+                raw_drop_amount=(float(row[4]) if row[4] is not None else None),
+                split_factor=(float(row[5]) if row[5] is not None else None),
+                source=src,
+            )
+        )
+    return grouped
+
+
 def upsert_pg_corporate_actions(
     cur: Any, symbol: str, yf_actions: Sequence[CorporateActionEvent]
 ) -> None:
@@ -1154,6 +1418,28 @@ _BENCHMARK_CANDIDATES: dict[MarketCode, tuple[str, ...]] = {
     "US": ("^GSPC",),
     "CRYPTO": ("BTC-USD",),
 }
+
+
+def _benchmark_priority(symbol: str, market: MarketCode) -> Optional[int]:
+    """Return 0-based benchmark rank if symbol is a benchmark for `market`, else None."""
+    cands = _BENCHMARK_CANDIDATES.get(market, ())
+    sym_u = symbol.strip().upper()
+    for idx, cand in enumerate(cands):
+        if sym_u == cand.upper():
+            return idx
+    return None
+
+
+def sort_symbols_benchmarks_first(
+    symbols: Sequence[WatchlistSymbol],
+) -> list[WatchlistSymbol]:
+    """Order benchmark/index symbols ahead of equities/altcoins so Mansfield RS uses today's bar."""
+    def _sort_key(item: WatchlistSymbol) -> tuple[int, int, str, str]:
+        rank = _benchmark_priority(item.symbol, item.market)
+        is_bench = item.is_index or rank is not None
+        return (0 if is_bench else 1, rank if rank is not None else 99, item.market, item.symbol)
+
+    return sorted(symbols, key=_sort_key)
 
 
 def load_pg_benchmark_bars(
@@ -1671,6 +1957,7 @@ def run_pipeline(
     db_path: str = "data/cdc_signals.db",
     json_out: Optional[str] = None,
     signals_tail_limit: int = 100,
+    batch_size: int = _DEFAULT_BATCH_SIZE,
 ) -> list[PipelineSignalRecord]:
     """Execute the daily EOD signal pipeline and raise RuntimeError if any symbol fails."""
     if not (MIN_PREHEAT_BARS <= preheat_bars <= PHASE1_MAX_HISTORY_BARS):
@@ -1681,36 +1968,65 @@ def run_pipeline(
     records: list[PipelineSignalRecord] = []
     divergences_by_symbol: dict[str, list[DivergenceEvent]] = {}
     errors: list[str] = []
+    empty_fetches = 0
+    total_symbols = 0
 
     if sink == "postgres":
         conn = get_postgres_conn()
         try:
             with conn.cursor() as cur:
                 settings = load_pg_pipeline_settings(cur)
-                symbols = load_pg_active_symbols(cur, None if market == "ALL" else market)
+                symbols = sort_symbols_benchmarks_first(
+                    load_pg_active_symbols(cur, None if market == "ALL" else market)
+                )
+                total_symbols = len(symbols)
                 print(
-                    f"[Pipeline] Processing {len(symbols)} symbols "
+                    f"[Pipeline] Processing {total_symbols} symbols "
                     f"(market={market}, source={source}, period={period}, "
-                    f"max_bars={preheat_bars}, sink=postgres)"
+                    f"max_bars={preheat_bars}, batch_size={batch_size}, sink=postgres)"
                 )
                 if not symbols:
                     print(f"  [WARN] No active symbols found for market={market}")
+
+                # Preload corporate actions in 1 bulk query (eliminates N+1)
+                ca_symbols = [
+                    it.symbol for it in symbols if it.market != "CRYPTO" and not it.is_index
+                ]
+                db_actions_map = load_pg_corporate_actions_bulk(cur, ca_symbols)
+
+                # Batch download from yfinance when enabled
+                prefetched: dict[str, tuple[list[OHLCVBar], list[CorporateActionEvent]]] = {}
+                if source == "yfinance" and batch_size > 1 and len(symbols) > 1:
+                    prefetched = fetch_ohlcv_yfinance_batch(
+                        symbols,
+                        period=period,
+                        preheat_bars=preheat_bars,
+                        batch_size=batch_size,
+                    )
+                    print(
+                        f"  [BATCH] Pre-fetched {len(prefetched)}/{len(symbols)} symbols "
+                        f"(chunk_size={batch_size})"
+                    )
 
                 benchmark_cache: dict[MarketCode, tuple[Optional[str], list[OHLCVBar]]] = {}
 
                 for item in symbols:
                     try:
                         if source == "yfinance":
-                            bars, yf_actions = fetch_ohlcv_yfinance(
-                                item.symbol,
-                                item.market,
-                                period=period,
-                                preheat_bars=preheat_bars,
-                            )
+                            if item.symbol in prefetched:
+                                bars, yf_actions = prefetched[item.symbol]
+                            else:
+                                bars, yf_actions = fetch_ohlcv_yfinance(
+                                    item.symbol,
+                                    item.market,
+                                    period=period,
+                                    preheat_bars=preheat_bars,
+                                )
                         else:
                             bars, yf_actions = _generate_sample_bars(
                                 item, preheat_bars=preheat_bars
-                                                    )
+                            )
+
                         used_db_history = False
                         if len(bars) < MIN_PREHEAT_BARS and source == "yfinance" and item.is_index:
                             if bars:
@@ -1725,6 +2041,9 @@ def run_pipeline(
                                 bars = db_bars
                                 used_db_history = True
 
+                        if not bars:
+                            empty_fetches += 1
+
                         if len(bars) < MIN_PREHEAT_BARS:
                             print(
                                 f"  [SKIP] {item.symbol}: insufficient bars "
@@ -1735,9 +2054,21 @@ def run_pipeline(
                         if item.market == "CRYPTO" or item.is_index:
                             merged_actions: list[CorporateActionEvent] = []
                         else:
-                            db_actions = load_pg_corporate_actions(cur, item.symbol)
+                            db_actions = db_actions_map.get(item.symbol, [])
                             upsert_pg_corporate_actions(cur, item.symbol, yf_actions)
                             merged_actions = merge_corporate_actions(db_actions, yf_actions)
+
+                        # Update in-memory benchmark cache with today's freshly synced benchmark
+                        cand_rank = _benchmark_priority(item.symbol, item.market)
+                        if cand_rank is not None:
+                            existing_sym = benchmark_cache.get(item.market, (None, []))[0]
+                            existing_rank = (
+                                _benchmark_priority(existing_sym, item.market)
+                                if existing_sym
+                                else None
+                            )
+                            if existing_rank is None or cand_rank <= existing_rank:
+                                benchmark_cache[item.market] = (item.symbol, list(bars))
 
                         if item.market not in benchmark_cache:
                             benchmark_cache[item.market] = load_pg_benchmark_bars(
@@ -1792,18 +2123,37 @@ def run_pipeline(
             conn.close()
     else:
         settings = PipelineSettings()
-        symbols = [w for w in DEFAULT_WATCHLIST if market == "ALL" or w.market == market]
+        symbols = sort_symbols_benchmarks_first(
+            [w for w in DEFAULT_WATCHLIST if market == "ALL" or w.market == market]
+        )
+        total_symbols = len(symbols)
+        prefetched = (
+            fetch_ohlcv_yfinance_batch(
+                symbols,
+                period=period,
+                preheat_bars=preheat_bars,
+                batch_size=batch_size,
+            )
+            if (source == "yfinance" and batch_size > 1 and len(symbols) > 1)
+            else {}
+        )
         for item in symbols:
             try:
                 if source == "yfinance":
-                    bars, actions = fetch_ohlcv_yfinance(
-                        item.symbol,
-                        item.market,
-                        period=period,
-                        preheat_bars=preheat_bars,
-                    )
+                    if item.symbol in prefetched:
+                        bars, actions = prefetched[item.symbol]
+                    else:
+                        bars, actions = fetch_ohlcv_yfinance(
+                            item.symbol,
+                            item.market,
+                            period=period,
+                            preheat_bars=preheat_bars,
+                        )
                 else:
                     bars, actions = _generate_sample_bars(item, preheat_bars=preheat_bars)
+
+                if not bars:
+                    empty_fetches += 1
 
                 if len(bars) < MIN_PREHEAT_BARS:
                     print(
@@ -1833,6 +2183,11 @@ def run_pipeline(
 
         if sink == "sqlite":
             upsert_sqlite(Path(db_path), records, divergences_by_symbol, source=source)
+
+    if total_symbols > 0 and len(records) == 0 and empty_fetches == total_symbols and not errors:
+        errors.append(
+            f"All {total_symbols} symbol(s) returned 0 bars (possible upstream feed outage)"
+        )
 
     if json_out:
         out_path = Path(json_out)
@@ -1882,6 +2237,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--db-path", default="data/cdc_signals.db")
     parser.add_argument("--json-out", default=None)
     parser.add_argument("--signals-tail", type=int, default=100)
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=_DEFAULT_BATCH_SIZE,
+        help="Tickers per yfinance batch download chunk (<=1 disables batching)",
+    )
     args = parser.parse_args(argv)
 
     resolved_market: MarketFilter = args.market or args.market_pos or "ALL"
@@ -1896,6 +2257,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             db_path=args.db_path,
             json_out=args.json_out,
             signals_tail_limit=max(1, args.signals_tail),
+            batch_size=args.batch_size,
         )
     except Exception as exc:
         print(f"[FATAL] {exc}", file=sys.stderr)

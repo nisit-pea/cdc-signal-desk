@@ -3,7 +3,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowDownUp, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowDownUp, Download, FileSpreadsheet, Plus, Search, Trash2, X } from 'lucide-react';
+import { downloadCsv, downloadXlsx, todayStamp, type ExportCell } from '@/lib/export-utils';
 import {
   CorporateActionBadge,
   MarketTag,
@@ -223,6 +224,61 @@ export function WatchlistClient({
     }
   };
 
+  const buildExportPayload = (): { headers: string[]; rows: ExportCell[][] } => ({
+    headers: [
+      'Symbol',
+      'Name',
+      'Market',
+      'Sector',
+      'Currency',
+      'Trade Date',
+      'Raw Close',
+      'Change %',
+      'CDC Zone',
+      'Weekly Stage',
+      'Regime',
+      'Gate Status',
+      'Mansfield RS (52W)',
+      'RS Benchmark',
+      'Active Signal',
+      'RSI(14)',
+      'ATR(14)',
+      'Suggested Stop',
+    ],
+    rows: filtered.map((s) => [
+      s.symbol,
+      s.thaiName,
+      s.market,
+      s.sector,
+      s.currency,
+      s.lastTradeDate,
+      s.lastRawClose,
+      s.pctChange,
+      s.cdcZone,
+      s.weeklySubstage ? `S${s.weeklySubstage}` : '',
+      s.regimeLabel ?? '',
+      s.gateStatus ?? '',
+      s.mansfieldRs ?? '',
+      s.mansfieldRsBenchmark ?? '',
+      s.activeSignal,
+      s.rsi14,
+      s.atr14,
+      s.suggestedStopLoss,
+    ]),
+  });
+
+  const handleExportCsv = () => {
+    const { headers, rows } = buildExportPayload();
+    downloadCsv(`cdc-watchlist-${todayStamp()}.csv`, headers, rows);
+  };
+
+  const handleExportXlsx = () => {
+    const { headers, rows } = buildExportPayload();
+    downloadXlsx(`cdc-watchlist-${todayStamp()}.xlsx`, [
+      { name: 'Watchlist Scanner', headers, rows },
+    ]);
+  };
+
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = newSymbol.trim().toUpperCase();
@@ -280,14 +336,36 @@ export function WatchlistClient({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setModalOpen(true)}
-          className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--color-primary)] px-5 type-label-lg text-[var(--color-on-primary)] hover:bg-[var(--color-primary-hover)] cursor-pointer ui-transition self-start md:self-auto"
-        >
-          <Plus className="h-4 w-4" strokeWidth={1.5} />
-          <span>เพิ่มใน Watchlist</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={filtered.length === 0}
+            className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] px-4 type-label-md text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-50 cursor-pointer ui-transition"
+            title="ส่งออกตารางปัจจุบันเป็น CSV"
+          >
+            <Download className="h-4 w-4" strokeWidth={1.5} />
+            <span>CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportXlsx}
+            disabled={filtered.length === 0}
+            className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] px-4 type-label-md text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-50 cursor-pointer ui-transition"
+            title="ส่งออกตารางปัจจุบันเป็น Excel (.xlsx)"
+          >
+            <FileSpreadsheet className="h-4 w-4" strokeWidth={1.5} />
+            <span>Excel</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalOpen(true)}
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--color-primary)] px-5 type-label-lg text-[var(--color-on-primary)] hover:bg-[var(--color-primary-hover)] cursor-pointer ui-transition"
+          >
+            <Plus className="h-4 w-4" strokeWidth={1.5} />
+            <span>เพิ่มใน Watchlist</span>
+          </button>
+        </div>
       </div>
 
       {/* Main Scanner Card */}

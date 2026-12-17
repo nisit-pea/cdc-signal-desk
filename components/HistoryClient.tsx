@@ -5,6 +5,8 @@ import Link from 'next/link';
 import {
   BarChart3,
   CheckCircle2,
+  Download,
+  FileSpreadsheet,
   History,
   RefreshCw,
   ShieldCheck,
@@ -16,6 +18,7 @@ import {
   ToggleSwitch,
   ZoneBadge,
 } from '@/components/Badges';
+import { downloadCsv, downloadXlsx, todayStamp, type ExportCell } from '@/lib/export-utils';
 import { formatNumber, formatPrice } from '@/lib/format';
 import type { BuyTriggerMode, MarketCode, SignalLogRow, UserSettings } from '@/lib/types';
 
@@ -193,6 +196,74 @@ export function HistoryClient({
       .filter((g): g is NonNullable<typeof g> => g !== null);
   }, [btData, btMarketFilter]);
 
+  const buildLogsExport = (): { headers: string[]; rows: ExportCell[][] } => ({
+    headers: [
+      'Trade Date', 'Symbol', 'Market', 'Currency', 'CDC Zone', 'Signal Type',
+      'Trigger Price', 'Suggested Stop', 'RSI(14)', 'ATR(14)', 'Stage', 'Regime',
+      'Executable', 'Block Reason', 'Notes',
+    ],
+    rows: filteredLogs.map((l) => [
+      l.tradeDate, l.symbol, l.market, l.currency, l.cdcZone, l.signalType,
+      l.triggerPrice, l.suggestedStopLoss ?? '', l.rsi14, l.atr14,
+      l.weeklySubstage ? `S${l.weeklySubstage}` : '', l.regimeLabel ?? '',
+      l.isExecutable ?? false, l.blockReason ?? '', l.notes,
+    ]),
+  });
+
+  const handleExportLogsCsv = () => {
+    const { headers, rows } = buildLogsExport();
+    downloadCsv(`cdc-signals-log-${todayStamp()}.csv`, headers, rows);
+  };
+
+  const handleExportLogsXlsx = () => {
+    const { headers, rows } = buildLogsExport();
+    downloadXlsx(`cdc-signals-log-${todayStamp()}.xlsx`, [
+      { name: 'Signal Audit Log', headers, rows },
+    ]);
+  };
+
+  const buildBacktestRows = (): { headers: string[]; rows: ExportCell[][] } => {
+    const flat = groupedBacktest.flatMap((g) => g.rows);
+    return {
+      headers: [
+        'Market', 'Currency', 'Variant', 'Label', 'Symbols', 'Trades', 'Open Positions',
+        'Win Rate %', 'Profit Factor', 'Expectancy (R)', 'Net Return %', 'Max Drawdown %',
+        'Blocked Stage', 'Blocked Chop', 'Blocked History', 'Blocked Blackout', 'Short Study Bars',
+      ],
+      rows: flat.map((r) => [
+        r.market, r.currency, r.variant, r.label, r.symbolsCount, r.trades, r.openPositions,
+        r.winRatePct, r.profitFactor ?? 'INF', r.expectancyR, r.netReturnPct, r.maxDrawdownPct,
+        r.blockedStage, r.blockedChop, r.blockedHistory, r.blockedBlackout, r.shortStudyCount,
+      ]),
+    };
+  };
+
+  const handleExportBacktestCsv = () => {
+    const { headers, rows } = buildBacktestRows();
+    downloadCsv(`cdc-backtest-abcd-${todayStamp()}.csv`, headers, rows);
+  };
+
+  const handleExportBacktestXlsx = () => {
+    const { headers, rows } = buildBacktestRows();
+    const metaRows: ExportCell[][] = btData?.latestRun
+      ? [
+        ['Run ID', btData.latestRun.id],
+        ['Ran At', btData.latestRun.ranAt],
+        ['Source', btData.latestRun.source],
+        ['Market Filter', btData.latestRun.marketFilter],
+        ['Warmup Bars', btData.latestRun.warmupBars],
+        ['Apply Blackout', btData.latestRun.applyBlackout],
+        ['SET Comm % (1-way)', btData.latestRun.setCommissionPct ?? ''],
+        ['US Comm % (1-way)', btData.latestRun.usCommissionPct ?? ''],
+        ['CRYPTO Comm % (1-way)', btData.latestRun.cryptoCommissionPct ?? ''],
+      ]
+      : [];
+    downloadXlsx(`cdc-backtest-abcd-${todayStamp()}.xlsx`, [
+      { name: 'Backtest A-D', headers, rows },
+      ...(metaRows.length > 0 ? [{ name: 'Run Metadata', headers: ['Parameter', 'Value'], rows: metaRows }] : []),
+    ]);
+  };
+
   const handleSaveStrategy = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -274,20 +345,40 @@ export function HistoryClient({
                 </p>
               </div>
 
-              <div className="inline-flex rounded-full bg-[var(--color-surface-subtle)] p-1 self-start sm:self-auto">
-                {(['ALL', 'SET', 'US', 'CRYPTO'] as const).map((mkt) => (
-                  <button
-                    key={mkt}
-                    type="button"
-                    onClick={() => setMarketFilter(mkt)}
-                    className={`rounded-full px-3.5 py-1 type-label-md cursor-pointer ui-transition ${marketFilter === mkt
-                      ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-                      : 'text-[var(--color-ink)]'
-                      }`}
-                  >
-                    {mkt === 'ALL' ? 'ทั้งหมด' : mkt}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={handleExportLogsCsv}
+                  disabled={filteredLogs.length === 0}
+                  className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 type-label-md text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-50 cursor-pointer ui-transition"
+                >
+                  <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportLogsXlsx}
+                  disabled={filteredLogs.length === 0}
+                  className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] px-3 type-label-md text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-50 cursor-pointer ui-transition"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>Excel</span>
+                </button>
+                <div className="inline-flex rounded-full bg-[var(--color-surface-subtle)] p-1">
+                  {(['ALL', 'SET', 'US', 'CRYPTO'] as const).map((mkt) => (
+                    <button
+                      key={mkt}
+                      type="button"
+                      onClick={() => setMarketFilter(mkt)}
+                      className={`rounded-full px-3.5 py-1 type-label-md cursor-pointer ui-transition ${marketFilter === mkt
+                        ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                        : 'text-[var(--color-ink)]'
+                        }`}
+                    >
+                      {mkt === 'ALL' ? 'ทั้งหมด' : mkt}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -571,6 +662,24 @@ export function HistoryClient({
                   ))}
                 </div>
 
+                <button
+                  type="button"
+                  onClick={handleExportBacktestCsv}
+                  disabled={groupedBacktest.length === 0}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] px-3.5 type-label-md text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-50 cursor-pointer ui-transition"
+                >
+                  <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportBacktestXlsx}
+                  disabled={groupedBacktest.length === 0}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] px-3.5 type-label-md text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-50 cursor-pointer ui-transition"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>Excel</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => void loadBacktest()}

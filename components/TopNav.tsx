@@ -56,7 +56,7 @@ export function TopNav() {
   const isDark = mounted && theme === 'dark';
 
   return (
-    <header className="sticky top-0 z-30 w-full bg-[var(--color-surface)] border-b border-[var(--color-hairline)]">
+    <header className="print:hidden sticky top-0 z-30 w-full bg-[var(--color-surface)] border-b border-[var(--color-hairline)]">
       <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-3 px-4 md:px-8">
         {/* Brand */}
         <Link href="/" className="flex items-center gap-3 shrink-0">

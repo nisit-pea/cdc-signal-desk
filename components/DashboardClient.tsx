@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Eye,
+  FileText,
   LogOut,
   Sparkles,
   TrendingUp,
@@ -90,13 +91,22 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
             </span>
           </div>
 
-          <Link
-            href="/watchlist"
-            className="inline-flex h-10 items-center gap-2 rounded-full bg-white text-slate-950 hover:bg-white/90 dark:bg-white/15 dark:text-white dark:border dark:border-white/25 dark:hover:bg-white/25 px-5 type-label-lg ui-transition"
-          >
-            <span>เปิดสแกนทั้งหมด</span>
-            <ArrowRight className="h-4 w-4" strokeWidth={1.5} />
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/briefing"
+              className="inline-flex h-10 items-center gap-2 rounded-full border border-white/25 bg-white/10 text-white hover:bg-white/20 px-4 type-label-lg ui-transition"
+            >
+              <FileText className="h-4 w-4" strokeWidth={1.5} />
+              <span>PDF Briefing</span>
+            </Link>
+            <Link
+              href="/watchlist"
+              className="inline-flex h-10 items-center gap-2 rounded-full bg-white text-slate-950 hover:bg-white/90 dark:bg-white/15 dark:text-white dark:border dark:border-white/25 dark:hover:bg-white/25 px-5 type-label-lg ui-transition"
+            >
+              <span>เปิดสแกนทั้งหมด</span>
+              <ArrowRight className="h-4 w-4" strokeWidth={1.5} />
+            </Link>
+          </div>
         </div>
 
         {/* SET Index & S&P 500 Regime Grid */}

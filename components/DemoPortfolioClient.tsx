@@ -2,7 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { RefreshCw, RotateCcw, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
+import { Download, FileSpreadsheet, RefreshCw, RotateCcw, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
+import { downloadCsv, downloadXlsx, todayStamp, type ExportSheet } from '@/lib/export-utils';
 
 type AccountId = 'SET' | 'US' | 'CRYPTO';
 type TabKey = 'ALL' | AccountId;
@@ -540,6 +541,98 @@ export function DemoPortfolioClient() {
         };
     }, [data, activeTab]);
 
+    const handleExportCsv = () => {
+        if (!view) return;
+        const headers = [
+            'Status', 'Wallet', 'Symbol', 'Currency', 'Signal Tag', 'Weekly Stage',
+            'Entry Date', 'Entry Price', 'Exit/Last Date', 'Exit/Last Price',
+            'Qty', 'PnL', 'R-Multiple', 'Exit Reason',
+        ];
+        const rows = [
+            ...view.openTrades.map((t) => [
+                'OPEN', t.accountId, t.symbol, t.currency, t.signalTag, t.weeklySubstage ?? '',
+                t.entryDate, t.entryPrice, t.lastTradeDate ?? '', t.lastPrice,
+                t.qty, t.unrealizedPnl, '', 'OPEN',
+            ]),
+            ...view.closedTrades.map((t) => [
+                'CLOSED', t.accountId, t.symbol, t.currency, t.signalTag, t.weeklySubstage ?? '',
+                t.entryDate, t.entryPrice, t.exitDate, t.exitPrice,
+                t.qty, t.realizedPnl, t.rMultiple, t.exitReason,
+            ]),
+        ];
+        downloadCsv(`cdc-demo-portfolio-${activeTab.toLowerCase()}-${todayStamp()}.csv`, headers, rows);
+    };
+
+    const handleExportXlsx = () => {
+        if (!data || !view) return;
+        const scopedAccounts =
+            activeTab === 'ALL'
+                ? data.accounts
+                : data.accounts.filter((a) => a.accountId === activeTab);
+
+        const sheets: ExportSheet[] = [
+            {
+                name: 'Summary',
+                headers: [
+                    'Wallet', 'Currency', 'Initial Capital', 'Cash Balance', 'Market Value',
+                    'Total Equity', 'Return %', 'Realized PnL', 'Unrealized PnL',
+                    'Open Positions', 'Closed Trades', 'Win Rate %', 'Profit Factor', 'Avg R', 'Max DD %',
+                ],
+                rows: scopedAccounts.map((a) => [
+                    a.accountId, a.currency, a.initialCapital, a.cashBalance, a.marketValue,
+                    a.totalEquity, a.totalReturnPct, a.realizedPnl, a.unrealizedPnl,
+                    a.openPositions, a.closedTradesCount, a.winRate, a.profitFactor, a.avgR, a.maxDrawdownPct,
+                ]),
+            },
+            {
+                name: 'Open Positions',
+                headers: [
+                    'Wallet', 'Symbol', 'Signal Tag', 'Stage', 'Regime', 'Entry Date',
+                    'Qty', 'Entry Price', 'Last Price', 'Trailing Stop', 'Market Value',
+                    'Unrealized PnL', 'Unrealized %',
+                ],
+                rows: view.openTrades.map((t) => [
+                    t.accountId, t.symbol, t.signalTag, t.weeklySubstage ?? '', t.regimeLabel ?? '',
+                    t.entryDate, t.qty, t.entryPrice, t.lastPrice, t.currentStopLoss,
+                    t.marketValue, t.unrealizedPnl, t.unrealizedPct,
+                ]),
+            },
+            {
+                name: 'Closed Trades',
+                headers: [
+                    'Wallet', 'Symbol', 'Signal Tag', 'Stage', 'Regime', 'Entry Date',
+                    'Exit Date', 'Qty', 'Entry Price', 'Exit Price', 'Entry Fee', 'Exit Fee',
+                    'Realized PnL', 'R-Multiple', 'Exit Reason',
+                ],
+                rows: view.closedTrades.map((t) => [
+                    t.accountId, t.symbol, t.signalTag, t.weeklySubstage ?? '', t.regimeLabel ?? '',
+                    t.entryDate, t.exitDate, t.qty, t.entryPrice, t.exitPrice, t.entryFee, t.exitFee,
+                    t.realizedPnl, t.rMultiple, t.exitReason,
+                ]),
+            },
+            {
+                name: 'Transactions',
+                headers: [
+                    'Date', 'Wallet', 'Side', 'Symbol', 'Qty', 'Raw Price', 'Exec Price',
+                    'Slippage (bps)', 'Fee', 'Gross Amount', 'Net Amount', 'Signal', 'Notes',
+                ],
+                rows: view.transactions.map((tx) => [
+                    tx.txDate, tx.accountId, tx.side, tx.symbol, tx.qty, tx.rawPrice, tx.execPrice,
+                    tx.slippageBps, tx.fee, tx.grossAmount, tx.netAmount, tx.signalType, tx.notes,
+                ]),
+            },
+            {
+                name: 'By Signal & Stage',
+                headers: ['Category', 'Group', 'Closed', 'Open', 'Win Rate %', 'Avg R', `Realized PnL (${view.currency})`],
+                rows: [
+                    ...view.bySignal.map((r) => ['signal_tag', r.label, r.closedCount, r.openCount, r.winRatePct, r.avgR, r.realizedPnl]),
+                    ...view.byStage.map((r) => ['weekly_substage', r.label, r.closedCount, r.openCount, r.winRatePct, r.avgR, r.realizedPnl]),
+                ],
+            },
+        ];
+        downloadXlsx(`cdc-demo-portfolio-${activeTab.toLowerCase()}-${todayStamp()}.xlsx`, sheets);
+    };
+
     return (
         <div className="space-y-6">
             {/* Header */}
@@ -558,7 +651,25 @@ export function DemoPortfolioClient() {
                     </p>
                 </div>
 
-                <div className="flex items-center gap-2 self-start md:self-auto">
+                <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+                    <button
+                        type="button"
+                        onClick={handleExportCsv}
+                        disabled={!view}
+                        className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] px-4 type-label-md text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-50 cursor-pointer ui-transition"
+                    >
+                        <Download className="h-4 w-4" strokeWidth={1.5} />
+                        <span>CSV</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handleExportXlsx}
+                        disabled={!view}
+                        className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] px-4 type-label-md text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-50 cursor-pointer ui-transition"
+                    >
+                        <FileSpreadsheet className="h-4 w-4" strokeWidth={1.5} />
+                        <span>Excel</span>
+                    </button>
                     <button
                         type="button"
                         onClick={() => void loadData()}

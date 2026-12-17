@@ -44,6 +44,7 @@ from .market_rules import (
     get_tick_size,
     merge_corporate_actions,
 )
+from .mansfield_rs import compute_latest_mansfield_rs
 from .regime import RegimeConfig, RegimeLabel, RegimePoint, compute_regime_series
 from .stage_weekly import (
     WeeklyStageConfig,
@@ -241,6 +242,8 @@ class PipelineSignalRecord:
     stage_size_mult_long: Optional[float] = None
     stage_size_mult_short_study: Optional[float] = None
     gate_status: Optional[GateStatus] = None
+    mansfield_rs: Optional[float] = None
+    mansfield_rs_benchmark: Optional[str] = None
 
 
 def _clamp_numeric(
@@ -713,6 +716,8 @@ def evaluate_symbol_phase1(
     role_config: Optional[RoleMachineConfig] = None,
     regime_config: Optional[RegimeConfig] = None,
     stage_config: Optional[WeeklyStageConfig] = None,
+    benchmark_bars: Optional[Sequence[OHLCVBar]] = None,
+    benchmark_symbol: Optional[str] = None,
 ) -> tuple[
     PipelineSignalRecord,
     RoleMachineSnapshot,
@@ -807,6 +812,22 @@ def evaluate_symbol_phase1(
     gate = evaluate_long_gate_status(
         latest.time, item.market, latest_regime, latest_stage, active_actions
     )
+    mrs_val: Optional[float] = None
+    mrs_bench: Optional[str] = None
+    if (
+        benchmark_bars
+        and benchmark_symbol
+        and not item.is_index
+        and item.symbol.upper() != benchmark_symbol.upper()
+    ):
+        mrs_val = _clamp_numeric(
+            compute_latest_mansfield_rs(bars, benchmark_bars, item.market),
+            -999_999.9999,
+            999_999.9999,
+            4,
+        )
+        if mrs_val is not None:
+            mrs_bench = benchmark_symbol
     now_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     inv_low = role_snapshot.bull_div_memory.pivot_low_raw_price
@@ -870,6 +891,8 @@ def evaluate_symbol_phase1(
         stage_size_mult_long=latest_stage.stage_size_mult_long,
         stage_size_mult_short_study=latest_stage.stage_size_mult_short_study,
         gate_status=gate,
+        mansfield_rs=mrs_val,
+        mansfield_rs_benchmark=mrs_bench,
     )
     return record, role_snapshot, divergences, regime_series, stage_series
 
@@ -1126,6 +1149,27 @@ def upsert_pg_corporate_actions(
         list(dedup.values()),
     )
 
+_BENCHMARK_CANDIDATES: dict[MarketCode, tuple[str, ...]] = {
+    "SET": ("^SET.BK", "TDEX.BK"),
+    "US": ("^GSPC",),
+    "CRYPTO": ("BTC-USD",),
+}
+
+
+def load_pg_benchmark_bars(
+    cur: Any,
+    market: MarketCode,
+    *,
+    max_bars: int = PHASE1_MAX_HISTORY_BARS,
+) -> tuple[Optional[str], list[OHLCVBar]]:
+    """Load benchmark daily OHLCV from `daily_ohlcv` for Mansfield RS calculation."""
+    for candidate in _BENCHMARK_CANDIDATES.get(market, ()):
+        bars = load_pg_daily_ohlcv(cur, candidate, max_bars=max_bars)
+        if len(bars) >= MIN_PREHEAT_BARS:
+            return candidate, bars
+    return None, []
+
+
 def load_pg_daily_ohlcv(
     cur: Any,
     symbol: str,
@@ -1259,6 +1303,8 @@ def upsert_pg_indicator_state(
         "stage_size_mult_long": record.stage_size_mult_long,
         "stage_size_mult_short_study": record.stage_size_mult_short_study,
         "gate_status": record.gate_status,
+        "mansfield_rs": record.mansfield_rs,
+        "mansfield_rs_benchmark": record.mansfield_rs_benchmark,
     }
     cur.execute(
         """
@@ -1271,7 +1317,8 @@ def upsert_pg_indicator_state(
             weekly_bar_date, weekly_stage, weekly_substage,
             ema30_w, ema30_slope_pct, dist_from_ma30_pct,
             s3_support_floor, intraweek_floor_breach, vol_ratio_w,
-            stage_size_mult_long, stage_size_mult_short_study, gate_status
+            stage_size_mult_long, stage_size_mult_short_study, gate_status,
+            mansfield_rs, mansfield_rs_benchmark
         ) VALUES (
             %(symbol)s, %(last_trade_date)s, %(last_raw_close)s, %(pct_change)s,
             %(ema12)s, %(ema26)s, %(cdc_zone)s, %(regime_state)s, %(rsi14)s, %(atr14)s,
@@ -1281,7 +1328,8 @@ def upsert_pg_indicator_state(
             %(weekly_bar_date)s, %(weekly_stage)s, %(weekly_substage)s,
             %(ema30_w)s, %(ema30_slope_pct)s, %(dist_from_ma30_pct)s,
             %(s3_support_floor)s, %(intraweek_floor_breach)s, %(vol_ratio_w)s,
-            %(stage_size_mult_long)s, %(stage_size_mult_short_study)s, %(gate_status)s
+            %(stage_size_mult_long)s, %(stage_size_mult_short_study)s, %(gate_status)s,
+            %(mansfield_rs)s, %(mansfield_rs_benchmark)s
         )
         ON CONFLICT (symbol) DO UPDATE SET
             last_trade_date = EXCLUDED.last_trade_date,
@@ -1315,7 +1363,9 @@ def upsert_pg_indicator_state(
             vol_ratio_w = EXCLUDED.vol_ratio_w,
             stage_size_mult_long = EXCLUDED.stage_size_mult_long,
             stage_size_mult_short_study = EXCLUDED.stage_size_mult_short_study,
-            gate_status = EXCLUDED.gate_status
+            gate_status = EXCLUDED.gate_status,
+            mansfield_rs = EXCLUDED.mansfield_rs,
+            mansfield_rs_benchmark = EXCLUDED.mansfield_rs_benchmark
         """,
         payload,
     )
@@ -1646,6 +1696,8 @@ def run_pipeline(
                 if not symbols:
                     print(f"  [WARN] No active symbols found for market={market}")
 
+                benchmark_cache: dict[MarketCode, tuple[Optional[str], list[OHLCVBar]]] = {}
+
                 for item in symbols:
                     try:
                         if source == "yfinance":
@@ -1687,6 +1739,12 @@ def run_pipeline(
                             upsert_pg_corporate_actions(cur, item.symbol, yf_actions)
                             merged_actions = merge_corporate_actions(db_actions, yf_actions)
 
+                        if item.market not in benchmark_cache:
+                            benchmark_cache[item.market] = load_pg_benchmark_bars(
+                                cur, item.market, max_bars=preheat_bars
+                            )
+                        bench_sym, bench_bars = benchmark_cache[item.market]
+
                         rec, snapshot, divs, regime_series, stage_series = evaluate_symbol_phase1(
                             item,
                             bars,
@@ -1699,6 +1757,8 @@ def run_pipeline(
                             round_set_lot=settings.round_set_lot,
                             div_config=settings.div_config,
                             role_config=settings.role_config,
+                            benchmark_bars=bench_bars,
+                            benchmark_symbol=bench_sym,
                         )
                         sig_rows = build_signal_log_rows(
                             item.symbol,

@@ -296,6 +296,8 @@ export async function getWatchlistStates(): Promise<{
     stage_size_mult_long: string | null;
     stage_size_mult_short_study: string | null;
     gate_status: GateStatus | null;
+    mansfield_rs: string | null;
+    mansfield_rs_benchmark: string | null;
   }>(
     `
     SELECT w.symbol, w.name, w.thai_name, w.market, w.sector, w.currency,
@@ -308,7 +310,8 @@ export async function getWatchlistStates(): Promise<{
            s.weekly_bar_date, s.weekly_stage, s.weekly_substage,
            s.ema30_w, s.ema30_slope_pct, s.dist_from_ma30_pct,
            s.s3_support_floor, s.intraweek_floor_breach, s.vol_ratio_w,
-           s.stage_size_mult_long, s.stage_size_mult_short_study, s.gate_status
+           s.stage_size_mult_long, s.stage_size_mult_short_study, s.gate_status,
+           s.mansfield_rs, s.mansfield_rs_benchmark
     FROM watchlist_symbols w
     LEFT JOIN indicator_states s ON s.symbol = w.symbol
     WHERE w.is_active = TRUE
@@ -437,6 +440,8 @@ export async function getWatchlistStates(): Promise<{
       stageSizeMultLong: toNullableNumber(r.stage_size_mult_long),
       stageSizeMultShortStudy: toNullableNumber(r.stage_size_mult_short_study),
       gateStatus: r.gate_status ?? null,
+      mansfieldRs: toNullableNumber(r.mansfield_rs),
+      mansfieldRsBenchmark: r.mansfield_rs_benchmark ?? null,
     });
   }
 

@@ -234,6 +234,14 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                   cssOnTint={gateMeta.cssOnTint}
                 />
               )}
+              {stock.mansfieldRs != null && (
+                <TonePill
+                  label={`RS ${stock.mansfieldRs >= 0 ? '+' : ''}${stock.mansfieldRs.toFixed(1)}`}
+                  title={`Mansfield RS (52W) เทียบ ${stock.mansfieldRsBenchmark ?? 'Benchmark'}`}
+                  cssTint={stock.mansfieldRs >= 0 ? 'var(--zone-green-tint)' : 'var(--zone-red-tint)'}
+                  cssOnTint={stock.mansfieldRs >= 0 ? 'var(--zone-green-on-tint)' : 'var(--zone-red-on-tint)'}
+                />
+              )}
               {stock.corporateActionGuard.flaggedWithin14Days &&
                 stock.corporateActionGuard.badgeText && (
                   <CorporateActionBadge
@@ -273,9 +281,9 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
           </div>
         </div>
 
-        {/* Phase 1: Weekly Stage & Regime Context Strip */}
-        {(stageMeta || regimeMeta || gateMeta) && (
-          <div className="grid grid-cols-1 gap-3 rounded-[20px] bg-[var(--color-surface-subtle)] p-4 sm:grid-cols-3">
+        {/* Phase 1 & 3: Weekly Stage, Regime & Mansfield RS Context Strip */}
+        {(stageMeta || regimeMeta || gateMeta || stock.mansfieldRs != null) && (
+          <div className="grid grid-cols-1 gap-3 rounded-[20px] bg-[var(--color-surface-subtle)] p-4 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <p className="type-label-md text-[var(--color-muted)]">Weekly Stage (EMA 30W)</p>
               <p className="type-title-md text-[var(--color-ink)] mt-0.5">
@@ -316,6 +324,28 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                   ? `ห่าง EMA 30W ${formatSignedPct(stock.distFromMa30Pct)}`
                   : '—'}
                 {stock.weeklyBarDate ? ` · สัปดาห์ ${stock.weeklyBarDate}` : ''}
+              </p>
+            </div>
+
+            <div>
+              <p className="type-label-md text-[var(--color-muted)]">Mansfield RS (52W)</p>
+              <p
+                className="type-title-md mt-0.5 tabular-nums"
+                style={{
+                  color:
+                    stock.mansfieldRs == null
+                      ? 'var(--color-muted)'
+                      : stock.mansfieldRs >= 0
+                        ? 'var(--color-positive)'
+                        : 'var(--color-negative)',
+                }}
+              >
+                {stock.mansfieldRs != null
+                  ? `${stock.mansfieldRs >= 0 ? '+' : ''}${stock.mansfieldRs.toFixed(2)} (${stock.mansfieldRs >= 0 ? 'แข็งกว่าตลาด' : 'อ่อนกว่าตลาด'})`
+                  : '—'}
+              </p>
+              <p className="type-mono-sm text-[var(--color-muted)]">
+                {stock.mansfieldRsBenchmark ? `เทียบ ${stock.mansfieldRsBenchmark}` : 'รอข้อมูลเทียบดัชนี'}
               </p>
             </div>
           </div>

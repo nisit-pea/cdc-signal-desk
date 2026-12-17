@@ -60,6 +60,7 @@ jobs:
             engine/market_rules.py \
             engine/regime.py \
             engine/stage_weekly.py \
+            engine/mansfield_rs.py \
             engine/backtest_phase1.py \
             engine/run_pipeline.py \
             engine/paper_trader.py

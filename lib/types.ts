@@ -137,6 +137,9 @@ export interface WatchlistItemState {
   stageSizeMultLong?: number | null;
   stageSizeMultShortStudy?: number | null;
   gateStatus?: GateStatus | null;
+  // Phase 3 Additions
+  mansfieldRs?: number | null;
+  mansfieldRsBenchmark?: string | null;
 }
 
 export interface OHLCVBarPoint {

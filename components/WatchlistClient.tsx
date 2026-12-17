@@ -30,7 +30,7 @@ const STATE_CHIPS = [
   { value: 'EXIT_SIGNAL', label: 'Exit Signal' },
 ];
 
-type SortKey = 'symbol' | 'lastRawClose' | 'pctChange' | 'cdcZone' | 'rsi14' | 'atr14';
+type SortKey = 'symbol' | 'lastRawClose' | 'pctChange' | 'cdcZone' | 'mansfieldRs' | 'rsi14' | 'atr14';
 
 function formatAssetPrice(value: number, currency: 'THB' | 'USD', market: WatchlistMarket): string {
   if (market !== 'CRYPTO') return formatPrice(value, currency);
@@ -180,6 +180,9 @@ export function WatchlistClient({
             break;
           case 'cdcZone':
             diff = CDC_ZONES[a.cdcZone].order - CDC_ZONES[b.cdcZone].order;
+            break;
+          case 'mansfieldRs':
+            diff = (a.mansfieldRs ?? -999999) - (b.mansfieldRs ?? -999999);
             break;
           case 'rsi14':
             diff = a.rsi14 - b.rsi14;
@@ -426,6 +429,16 @@ export function WatchlistClient({
                   </button>
                 </th>
                 <th className="py-3 px-4 text-left font-medium">Stage / Regime / Gate</th>
+                <th className="py-3 px-4 text-right font-medium">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('mansfieldRs')}
+                    className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer"
+                  >
+                    <span>RS (52W)</span>
+                    <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
+                  </button>
+                </th>
                 <th className="py-3 px-4 text-left font-medium">State Machine</th>
                 <th className="py-3 px-4 text-right font-medium">
                   <button
@@ -453,7 +466,7 @@ export function WatchlistClient({
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center type-body-md text-[var(--color-muted)]">
+                  <td colSpan={10} className="py-12 text-center type-body-md text-[var(--color-muted)]">
                     ไม่พบรายการที่ตรงกับเงื่อนไขการกรอง
                   </td>
                 </tr>
@@ -547,6 +560,30 @@ export function WatchlistClient({
                           </div>
                         ) : (
                           <span className="type-mono-sm text-[var(--color-muted)]">รอซิงก์</span>
+                        )}
+                      </td>
+
+                      <td className="py-3.5 px-4 text-right">
+                        {s.mansfieldRs != null ? (
+                          <span
+                            title={`Mansfield RS (52W) เทียบ ${s.mansfieldRsBenchmark ?? 'Benchmark'}`}
+                            className="inline-flex items-center rounded-full px-2.5 py-0.5 type-mono-sm whitespace-nowrap"
+                            style={{
+                              backgroundColor:
+                                s.mansfieldRs >= 0
+                                  ? 'var(--zone-green-tint)'
+                                  : 'var(--zone-red-tint)',
+                              color:
+                                s.mansfieldRs >= 0
+                                  ? 'var(--zone-green-on-tint)'
+                                  : 'var(--zone-red-on-tint)',
+                            }}
+                          >
+                            {s.mansfieldRs >= 0 ? '+' : ''}
+                            {s.mansfieldRs.toFixed(1)}
+                          </span>
+                        ) : (
+                          <span className="type-mono-sm text-[var(--color-muted)]">—</span>
                         )}
                       </td>
 

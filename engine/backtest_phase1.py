@@ -596,6 +596,108 @@ def format_report(
     return "\n".join(lines)
 
 
+def save_backtest_to_postgres(
+    results: Sequence[VariantMetrics],
+    settings: PipelineSettings,
+    *,
+    source: str,
+    market_filter: str,
+    warmup_bars: int,
+    apply_blackout: bool,
+) -> int:
+    """Persist A/B/C/D backtest summary run and variant metrics to PostgreSQL."""
+    if not results:
+        return 0
+    from psycopg2.extras import execute_values  # type: ignore[import-not-found]
+
+    conn = get_postgres_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO backtest_runs (
+                    source, market_filter, warmup_bars, apply_blackout,
+                    set_commission_pct, us_commission_pct, crypto_commission_pct,
+                    slippage_bps_set, slippage_bps_us, slippage_bps_crypto
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    source,
+                    market_filter,
+                    warmup_bars,
+                    apply_blackout,
+                    settings.set_commission_pct,
+                    settings.us_commission_pct,
+                    settings.crypto_commission_pct,
+                    settings.slippage_bps_set,
+                    settings.slippage_bps_us,
+                    settings.slippage_bps_crypto,
+                ),
+            )
+            run_id = int(cur.fetchone()[0])
+
+            rows = [
+                (
+                    run_id,
+                    r.market,
+                    r.currency,
+                    r.variant,
+                    r.label,
+                    r.symbols_count,
+                    r.trades,
+                    r.open_positions,
+                    r.win_rate_pct,
+                    r.profit_factor,
+                    r.expectancy_r,
+                    r.net_return_pct,
+                    r.max_drawdown_pct,
+                    r.blocked_stage,
+                    r.blocked_chop,
+                    r.blocked_history,
+                    r.blocked_blackout,
+                    r.short_study_count,
+                )
+                for r in results
+            ]
+            execute_values(
+                cur,
+                """
+                INSERT INTO backtest_results (
+                    run_id, market, currency, variant, label,
+                    symbols_count, trades, open_positions,
+                    win_rate_pct, profit_factor, expectancy_r,
+                    net_return_pct, max_drawdown_pct,
+                    blocked_stage, blocked_chop, blocked_history,
+                    blocked_blackout, short_study_count
+                ) VALUES %s
+                ON CONFLICT (run_id, market, variant) DO UPDATE SET
+                    label = EXCLUDED.label,
+                    symbols_count = EXCLUDED.symbols_count,
+                    trades = EXCLUDED.trades,
+                    open_positions = EXCLUDED.open_positions,
+                    win_rate_pct = EXCLUDED.win_rate_pct,
+                    profit_factor = EXCLUDED.profit_factor,
+                    expectancy_r = EXCLUDED.expectancy_r,
+                    net_return_pct = EXCLUDED.net_return_pct,
+                    max_drawdown_pct = EXCLUDED.max_drawdown_pct,
+                    blocked_stage = EXCLUDED.blocked_stage,
+                    blocked_chop = EXCLUDED.blocked_chop,
+                    blocked_history = EXCLUDED.blocked_history,
+                    blocked_blackout = EXCLUDED.blocked_blackout,
+                    short_study_count = EXCLUDED.short_study_count
+                """,
+                rows,
+            )
+        conn.commit()
+        return run_id
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Offline Phase 1 A/B Backtest (A/B/C/D)")
     parser.add_argument("--source", choices=("postgres", "yfinance", "csv", "sample"), default="postgres")
@@ -607,6 +709,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--warmup-bars", type=int, default=MIN_PREHEAT_BARS)
     parser.add_argument("--apply-blackout", action="store_true")
     parser.add_argument("--json-out", default=None)
+    parser.add_argument("--save-pg", action="store_true", help="Save run and results to PostgreSQL")
     args = parser.parse_args(argv)
 
     try:
@@ -651,6 +754,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 apply_blackout=args.apply_blackout,
             )
         )
+        if args.save_pg:
+            run_id = save_backtest_to_postgres(
+                results,
+                settings,
+                source=args.source,
+                market_filter=args.market,
+                warmup_bars=args.warmup_bars,
+                apply_blackout=args.apply_blackout,
+            )
+            print(f"[Backtest] Saved run_id={run_id} ({len(results)} variant rows) to PostgreSQL.")
         if args.json_out:
             Path(args.json_out).write_text(
                 json.dumps([asdict(r) for r in results], indent=2), encoding="utf-8"

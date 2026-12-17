@@ -1,0 +1,73 @@
+name: Weekly Strategy Backtest (Phase 1 A/B/C/D)
+
+on:
+  schedule:
+    # รันอัตโนมัติทุกวันอาทิตย์ 09:00 น. ICT (02:00 UTC)
+    - cron: '0 2 * * 0'
+  workflow_dispatch:
+    inputs:
+      market:
+        description: 'เลือกตลาดที่ต้องการ Backtest (ALL / SET / US / CRYPTO)'
+        required: true
+        default: 'ALL'
+        type: choice
+        options:
+          - ALL
+          - SET
+          - US
+          - CRYPTO
+      apply_blackout:
+        description: 'เปิดใช้ Corporate Action Entry Blackout (XD/SPLIT)'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-backtest-${{ github.event.inputs.market || 'ALL' }}
+  cancel-in-progress: false
+
+jobs:
+  run-backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'engine/requirements.txt'
+
+      - name: Create venv and install engine dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/pip install -r engine/requirements.txt
+
+      - name: Run Weekly A/B/C/D Backtest and Save to PostgreSQL
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MARKET: ${{ github.event.inputs.market }}
+          INPUT_BLACKOUT: ${{ github.event.inputs.apply_blackout }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then
+            echo "::error::Missing required GitHub secret DATABASE_URL"
+            exit 1
+          fi
+
+          TARGET_MARKET="${INPUT_MARKET:-ALL}"
+          BLACKOUT_FLAG="--apply-blackout"
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_BLACKOUT}" = "false" ]; then
+            BLACKOUT_FLAG=""
+          fi
+
+          echo "Running weekly backtest (market=${TARGET_MARKET}, source=postgres, save-pg=true)"
+          .venv/bin/python -m engine.backtest_phase1             --source postgres             --market "${TARGET_MARKET}"             ${BLACKOUT_FLAG}             --save-pg

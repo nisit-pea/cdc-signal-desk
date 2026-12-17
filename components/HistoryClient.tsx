@@ -37,6 +37,8 @@ interface BacktestRunMeta {
   slippageBpsSet: number | null;
   slippageBpsUs: number | null;
   slippageBpsCrypto: number | null;
+  goldCommissionPct?: number | null;
+  slippageBpsGold?: number | null;
 }
 
 interface BacktestVariantRow {
@@ -173,7 +175,7 @@ export function HistoryClient({
 
   const groupedBacktest = useMemo(() => {
     if (!btData) return [];
-    const order: MarketCode[] = ['SET', 'US', 'CRYPTO'];
+    const order: MarketCode[] = ['SET', 'US', 'CRYPTO', 'GOLD'];
     return order
       .filter((mkt) => btMarketFilter === 'ALL' || btMarketFilter === mkt)
       .map((mkt) => {
@@ -256,6 +258,7 @@ export function HistoryClient({
         ['SET Comm % (1-way)', btData.latestRun.setCommissionPct ?? ''],
         ['US Comm % (1-way)', btData.latestRun.usCommissionPct ?? ''],
         ['CRYPTO Comm % (1-way)', btData.latestRun.cryptoCommissionPct ?? ''],
+        ['GOLD Comm % (1-way)', btData.latestRun.goldCommissionPct ?? ''],
       ]
       : [];
     downloadXlsx(`cdc-backtest-abcd-${todayStamp()}.xlsx`, [
@@ -364,8 +367,8 @@ export function HistoryClient({
                   <FileSpreadsheet className="h-3.5 w-3.5" strokeWidth={1.5} />
                   <span>Excel</span>
                 </button>
-                <div className="inline-flex rounded-full bg-[var(--color-surface-subtle)] p-1">
-                  {(['ALL', 'SET', 'US', 'CRYPTO'] as const).map((mkt) => (
+                <div className="inline-flex flex-wrap rounded-full bg-[var(--color-surface-subtle)] p-1">
+                  {(['ALL', 'SET', 'US', 'CRYPTO', 'GOLD'] as const).map((mkt) => (
                     <button
                       key={mkt}
                       type="button"
@@ -646,8 +649,8 @@ export function HistoryClient({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-full bg-[var(--color-surface-subtle)] p-1">
-                  {(['ALL', 'SET', 'US', 'CRYPTO'] as const).map((mkt) => (
+                <div className="inline-flex flex-wrap rounded-full bg-[var(--color-surface-subtle)] p-1">
+                  {(['ALL', 'SET', 'US', 'CRYPTO', 'GOLD'] as const).map((mkt) => (
                     <button
                       key={mkt}
                       type="button"
@@ -708,11 +711,12 @@ export function HistoryClient({
                   </p>
                 </div>
                 <div>
-                  <p className="type-label-md text-[var(--color-muted)]">ค่าคอมฝั่งเดียว (SET / US / CRYPTO)</p>
+                  <p className="type-label-md text-[var(--color-muted)]">ค่าคอมฝั่งเดียว (SET / US / CRYPTO / GOLD)</p>
                   <p className="type-mono-sm text-[var(--color-ink)] mt-0.5">
                     {btData.latestRun.setCommissionPct?.toFixed(3) ?? '—'}% /{' '}
                     {btData.latestRun.usCommissionPct?.toFixed(3) ?? '—'}% /{' '}
-                    {btData.latestRun.cryptoCommissionPct?.toFixed(3) ?? '—'}%
+                    {btData.latestRun.cryptoCommissionPct?.toFixed(3) ?? '—'}% /{' '}
+                    {btData.latestRun.goldCommissionPct?.toFixed(3) ?? '—'}%
                   </p>
                 </div>
                 <div>
@@ -720,7 +724,8 @@ export function HistoryClient({
                   <p className="type-mono-sm text-[var(--color-ink)] mt-0.5">
                     SET {btData.latestRun.slippageBpsSet ?? '—'} · US{' '}
                     {btData.latestRun.slippageBpsUs ?? '—'} · CRYPTO{' '}
-                    {btData.latestRun.slippageBpsCrypto ?? '—'}
+                    {btData.latestRun.slippageBpsCrypto ?? '—'} · GOLD{' '}
+                    {btData.latestRun.slippageBpsGold ?? '—'}
                   </p>
                 </div>
               </div>

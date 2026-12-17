@@ -1,8 +1,10 @@
 import type { CorporateActionGuard, CorporateActionItem, MarketCode } from './types';
 
 export const CRYPTO_TICK_SIZE = 1e-8;
+export const GOLD_TICK_SIZE = 0.1; // COMEX Gold (GC=F) $0.10/oz tick
 export const US_QTY_STEP = 0.000001; // 6 decimal places (Dime! fractional)
 export const CRYPTO_QTY_STEP = 0.00000001; // 8 decimal places
+export const GOLD_QTY_STEP = 0.01; // 0.01 oz step for spot/cash sizing
 
 /**
  * ตาราง Tick Size ใหม่ ตลท. (SET) มีผล 16 พฤศจิกายน 2569 (16 Nov 2026):
@@ -32,6 +34,7 @@ export function getSetTickSize2026(price: number): number {
 
 export function getTickSize(price: number, market: MarketCode): number {
   if (market === 'CRYPTO') return CRYPTO_TICK_SIZE;
+  if (market === 'GOLD') return GOLD_TICK_SIZE;
   if (market === 'US') return 0.01;
   return getSetTickSize2026(price);
 }
@@ -49,17 +52,19 @@ export function floorToValidTick(price: number, market: MarketCode): number {
     return Math.max(CRYPTO_TICK_SIZE, Number((scaled / 1e8).toFixed(8)));
   }
 
-  if (!Number.isFinite(price) || price <= 0) return 0.01;
+  const minFloor = market === 'GOLD' ? GOLD_TICK_SIZE : 0.01;
+  if (!Number.isFinite(price) || price <= 0) return minFloor;
   const tick = getTickSize(price, market);
   const scale = 10_000;
   const scaledPrice = Math.floor(price * scale + 1e-9);
   const scaledTick = Math.round(tick * scale);
   const floored = Math.floor(scaledPrice / scaledTick) * scaledTick;
-  return Math.max(0.01, Number((floored / scale).toFixed(2)));
+  return Math.max(minFloor, Number((floored / scale).toFixed(2)));
 }
 
 export function getQtyStep(rawPrice: number, market: MarketCode): number {
   if (market === 'CRYPTO') return CRYPTO_QTY_STEP;
+  if (market === 'GOLD') return GOLD_QTY_STEP;
   if (market === 'US') return US_QTY_STEP;
   return rawPrice >= 500.0 ? 50 : 100;
 }
@@ -152,7 +157,7 @@ export function calculatePositionSizeWithFees(
   input: PositionSizingInput,
 ): PositionSizingOutput {
   const isCrypto = input.market === 'CRYPTO';
-  const floorMin = isCrypto ? CRYPTO_TICK_SIZE : 0.01;
+  const floorMin = isCrypto ? CRYPTO_TICK_SIZE : input.market === 'GOLD' ? GOLD_TICK_SIZE : 0.01;
   const priceDecimals = isCrypto ? 8 : 2;
   const riskDecimals = isCrypto ? 8 : 4;
 

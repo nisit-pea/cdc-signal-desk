@@ -29,8 +29,8 @@ export async function GET() {
 
         const [accRes, openRes, closedRes, txRes, snapRes] = await Promise.all([
             dbQueryStrict<{
-                account_id: 'SET' | 'US' | 'CRYPTO';
-                market: 'SET' | 'US' | 'CRYPTO';
+                account_id: 'SET' | 'US' | 'CRYPTO' | 'GOLD';
+                market: 'SET' | 'US' | 'CRYPTO' | 'GOLD';
                 currency: 'THB' | 'USD';
                 initial_capital: string;
                 cash_balance: string;
@@ -40,14 +40,14 @@ export async function GET() {
                 `
         SELECT account_id, market, currency, initial_capital, cash_balance, started_at, updated_at
         FROM demo_accounts
-        ORDER BY CASE account_id WHEN 'SET' THEN 1 WHEN 'US' THEN 2 ELSE 3 END
+        ORDER BY CASE account_id WHEN 'SET' THEN 1 WHEN 'US' THEN 2 WHEN 'CRYPTO' THEN 3 ELSE 4 END
         `,
             ),
             dbQueryStrict<{
                 id: string;
-                account_id: 'SET' | 'US' | 'CRYPTO';
+                account_id: 'SET' | 'US' | 'CRYPTO' | 'GOLD';
                 symbol: string;
-                market: 'SET' | 'US' | 'CRYPTO';
+                market: 'SET' | 'US' | 'CRYPTO' | 'GOLD';
                 currency: 'THB' | 'USD';
                 signal_tag: string;
                 entry_date: Date | string;
@@ -77,9 +77,9 @@ export async function GET() {
             ),
             dbQueryStrict<{
                 id: string;
-                account_id: 'SET' | 'US' | 'CRYPTO';
+                account_id: 'SET' | 'US' | 'CRYPTO' | 'GOLD';
                 symbol: string;
-                market: 'SET' | 'US' | 'CRYPTO';
+                market: 'SET' | 'US' | 'CRYPTO' | 'GOLD';
                 currency: 'THB' | 'USD';
                 signal_tag: string;
                 entry_date: Date | string;
@@ -111,7 +111,7 @@ export async function GET() {
             ),
             dbQueryStrict<{
                 id: string;
-                account_id: 'SET' | 'US' | 'CRYPTO';
+                account_id: 'SET' | 'US' | 'CRYPTO' | 'GOLD';
                 trade_id: string | null;
                 symbol: string;
                 tx_date: Date | string;
@@ -136,7 +136,7 @@ export async function GET() {
         `,
             ),
             dbQueryStrict<{
-                account_id: 'SET' | 'US' | 'CRYPTO';
+                account_id: 'SET' | 'US' | 'CRYPTO' | 'GOLD';
                 snapshot_date: Date | string;
                 cash_balance: string;
                 market_value: string;

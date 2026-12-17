@@ -69,6 +69,36 @@ export async function PUT(request: NextRequest) {
     if (typeof body.roundSetLot === 'boolean') {
       sanitized.roundSetLot = body.roundSetLot;
     }
+    if (typeof body.cryptoCapitalUsd === 'number') {
+      sanitized.cryptoCapitalUsd = Math.max(0, body.cryptoCapitalUsd);
+    }
+    if (typeof body.cryptoCommissionPct === 'number') {
+      sanitized.cryptoCommissionPct = Math.max(0, Math.min(2, body.cryptoCommissionPct));
+    }
+    if (typeof body.setDividendWhtPct === 'number') {
+      sanitized.setDividendWhtPct = Math.max(0, Math.min(100, body.setDividendWhtPct));
+    }
+    if (typeof body.usDividendWhtPct === 'number') {
+      sanitized.usDividendWhtPct = Math.max(0, Math.min(100, body.usDividendWhtPct));
+    }
+    if (typeof body.slippageBpsSet === 'number') {
+      sanitized.slippageBpsSet = Math.max(0, Math.round(body.slippageBpsSet));
+    }
+    if (typeof body.slippageBpsUs === 'number') {
+      sanitized.slippageBpsUs = Math.max(0, Math.round(body.slippageBpsUs));
+    }
+    if (typeof body.slippageBpsCrypto === 'number') {
+      sanitized.slippageBpsCrypto = Math.max(0, Math.round(body.slippageBpsCrypto));
+    }
+    if (typeof body.goldCapitalUsd === 'number') {
+      sanitized.goldCapitalUsd = Math.max(0, body.goldCapitalUsd);
+    }
+    if (typeof body.goldCommissionPct === 'number') {
+      sanitized.goldCommissionPct = Math.max(0, Math.min(2, body.goldCommissionPct));
+    }
+    if (typeof body.slippageBpsGold === 'number') {
+      sanitized.slippageBpsGold = Math.max(0, Math.round(body.slippageBpsGold));
+    }
 
     const result = await saveSettings(sanitized);
     return NextResponse.json(result);

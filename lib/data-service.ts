@@ -10,6 +10,8 @@ import {
 import {
   CRYPTO_QTY_STEP,
   CRYPTO_TICK_SIZE,
+  GOLD_QTY_STEP,
+  GOLD_TICK_SIZE,
   US_QTY_STEP,
   evaluateCorporateActionGuard,
   floorToValidTick,
@@ -82,6 +84,9 @@ export async function getSettings(): Promise<{
     slippage_bps_set?: number | null;
     slippage_bps_us?: number | null;
     slippage_bps_crypto?: number | null;
+    gold_capital_usd?: string | null;
+    gold_commission_pct?: string | null;
+    slippage_bps_gold?: number | null;
   }>('SELECT * FROM user_settings WHERE id = 1 LIMIT 1');
 
   if (res.rows.length > 0) {
@@ -113,6 +118,9 @@ export async function getSettings(): Promise<{
         slippageBpsSet: Number(r.slippage_bps_set ?? 5),
         slippageBpsUs: Number(r.slippage_bps_us ?? 5),
         slippageBpsCrypto: Number(r.slippage_bps_crypto ?? 10),
+        goldCapitalUsd: Number(r.gold_capital_usd ?? 10000),
+        goldCommissionPct: Number(r.gold_commission_pct ?? 0.1),
+        slippageBpsGold: Number(r.slippage_bps_gold ?? 5),
       },
     };
   }
@@ -131,6 +139,9 @@ export async function getSettings(): Promise<{
       slippageBpsSet: 5,
       slippageBpsUs: 5,
       slippageBpsCrypto: 10,
+      goldCapitalUsd: 10000,
+      goldCommissionPct: 0.1,
+      slippageBpsGold: 5,
     },
   };
 }
@@ -160,10 +171,11 @@ export async function saveSettings(
       risk_per_trade_pct, max_position_pct, set_commission_pct, us_commission_pct,
       round_set_lot, crypto_capital_usd, crypto_commission_pct,
       set_dividend_wht_pct, us_dividend_wht_pct,
-      slippage_bps_set, slippage_bps_us, slippage_bps_crypto, updated_at
+      slippage_bps_set, slippage_bps_us, slippage_bps_crypto,
+      gold_capital_usd, gold_commission_pct, slippage_bps_gold, updated_at
     ) VALUES (
       1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-      $17, $18, $19, $20, $21, $22, $23, NOW()
+      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, NOW()
     )
     ON CONFLICT (id) DO UPDATE SET
       buy_trigger_mode = EXCLUDED.buy_trigger_mode,
@@ -189,6 +201,9 @@ export async function saveSettings(
       slippage_bps_set = EXCLUDED.slippage_bps_set,
       slippage_bps_us = EXCLUDED.slippage_bps_us,
       slippage_bps_crypto = EXCLUDED.slippage_bps_crypto,
+      gold_capital_usd = EXCLUDED.gold_capital_usd,
+      gold_commission_pct = EXCLUDED.gold_commission_pct,
+      slippage_bps_gold = EXCLUDED.slippage_bps_gold,
       updated_at = NOW()
     `,
     [
@@ -215,6 +230,9 @@ export async function saveSettings(
       next.slippageBpsSet ?? 5,
       next.slippageBpsUs ?? 5,
       next.slippageBpsCrypto ?? 10,
+      next.goldCapitalUsd ?? 10000,
+      next.goldCommissionPct ?? 0.1,
+      next.slippageBpsGold ?? 5,
     ],
   );
 
@@ -375,8 +393,8 @@ export async function getWatchlistStates(): Promise<{
     }
 
     const mkt: MarketCode =
-      r.market === 'SET' ? 'SET' : r.market === 'CRYPTO' ? 'CRYPTO' : 'US';
-    const minFloor = mkt === 'CRYPTO' ? CRYPTO_TICK_SIZE : 0.01;
+      r.market === 'SET' ? 'SET' : r.market === 'CRYPTO' ? 'CRYPTO' : r.market === 'GOLD' ? 'GOLD' : 'US';
+    const minFloor = mkt === 'CRYPTO' ? CRYPTO_TICK_SIZE : mkt === 'GOLD' ? GOLD_TICK_SIZE : 0.01;
     const bearDivCaution = Boolean(r.bear_div_caution);
     const mult = bearDivCaution
       ? settings.atrCautionMultiplier
@@ -397,7 +415,7 @@ export async function getWatchlistStates(): Promise<{
       name: r.name || r.symbol,
       thaiName: r.thai_name || r.name || r.symbol,
       market: r.market,
-      sector: r.sector || (mkt === 'CRYPTO' ? 'Crypto' : 'General'),
+      sector: r.sector || (mkt === 'CRYPTO' ? 'Crypto' : mkt === 'GOLD' ? 'Gold & Commodities' : 'General'),
       currency: r.currency || (mkt === 'SET' ? 'THB' : 'USD'),
       isTradable: r.is_tradable ?? true,
       qtyStep: resolvedQtyStep,
@@ -421,8 +439,8 @@ export async function getWatchlistStates(): Promise<{
       boardLotSize: resolvedQtyStep,
       corporateActionGuard: evaluateCorporateActionGuard(
         lastDate,
-        mkt === 'CRYPTO' ? undefined : caMap.get(r.symbol),
-        settings.corpActionGuardEnabled && mkt !== 'CRYPTO',
+        mkt === 'CRYPTO' || mkt === 'GOLD' ? undefined : caMap.get(r.symbol),
+        settings.corpActionGuardEnabled && mkt !== 'CRYPTO' && mkt !== 'GOLD',
       ),
       chop14: toNullableNumber(r.chop14),
       er20: toNullableNumber(r.er20),
@@ -811,7 +829,7 @@ export async function getSignalsHistory(): Promise<{
 
 function normalizeWatchlistSymbol(raw: string, market: MarketCode): string {
   let clean = raw.trim().toUpperCase().replace(/\s+/g, '');
-  clean = clean.replace(/[^A-Z0-9.^_-]/g, '');
+  clean = clean.replace(/[^A-Z0-9.^_=-]/g, '');
   if (!clean) return '';
 
   if (market === 'SET' && !clean.startsWith('^')) {
@@ -839,13 +857,20 @@ export async function addWatchlistSymbol(input: {
   const name = input.name?.trim() || clean;
   const thaiName = input.thaiName?.trim() || name;
   const sector =
-    input.sector?.trim() || (input.market === 'CRYPTO' ? 'Crypto' : 'Watchlist');
+    input.sector?.trim() ||
+    (input.market === 'CRYPTO'
+      ? 'Crypto'
+      : input.market === 'GOLD'
+        ? 'Gold & Commodities'
+        : 'Watchlist');
   const qtyStep =
     input.market === 'CRYPTO'
       ? CRYPTO_QTY_STEP
-      : input.market === 'US'
-        ? US_QTY_STEP
-        : 1;
+      : input.market === 'GOLD'
+        ? GOLD_QTY_STEP
+        : input.market === 'US'
+          ? US_QTY_STEP
+          : 1;
 
   if (!hasDatabaseUrl()) {
     addFallbackSymbol({

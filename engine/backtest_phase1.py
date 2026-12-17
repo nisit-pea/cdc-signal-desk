@@ -116,7 +116,7 @@ def _prepare_symbol_timeline(
         min_stop_floor=min_floor,
     )
     divs = detect_non_repainting_divergences(computed, div_cfg)
-    active_actions = () if inp.market == "CRYPTO" else inp.actions
+    active_actions = () if inp.market in ("CRYPTO", "GOLD") else inp.actions
     snapshot = run_role_based_state_machine(
         computed,
         divs,
@@ -400,6 +400,8 @@ def run_market_backtest(
 
 def _infer_market(symbol: str) -> MarketCode:
     s = symbol.strip().upper()
+    if s in ("GC=F", "MGC=F", "XAUUSD=X", "XAU=F"):
+        return "GOLD"
     if s.endswith("-USD") or s.endswith("-USDT"):
         return "CRYPTO"
     if s.endswith(".BK"):
@@ -456,7 +458,7 @@ def _save_bars_csv(path: Path, bars: Sequence[OHLCVBar]) -> None:
 def load_backtest_inputs(
     *,
     source: Literal["postgres", "yfinance", "csv", "sample"],
-    market_filter: Literal["ALL", "SET", "US", "CRYPTO"],
+    market_filter: Literal["ALL", "SET", "US", "CRYPTO", "GOLD"],
     symbols_arg: Optional[Sequence[str]],
     csv_dir: Optional[Path],
     cache_dir: Optional[Path],
@@ -506,7 +508,7 @@ def load_backtest_inputs(
                                 volume=float(r[6] or 0.0),
                             )
                         )
-                    actions = () if item.market == "CRYPTO" else load_pg_corporate_actions(cur, item.symbol)
+                    actions = () if item.market in ("CRYPTO", "GOLD") else load_pg_corporate_actions(cur, item.symbol)
                     out.append(SymbolBacktestInput(item.symbol, item.market, bars, list(actions)))
         finally:
             conn.close()
@@ -564,11 +566,11 @@ def format_report(
         f"Phase 1 A/B Backtest | source={source} | fill=T+1 Open (adj_*) | Long-Only | "
         f"warmup={warmup_bars} | blackout={apply_blackout}",
         f"Comm (1-way): SET={settings.set_commission_pct:.3f}% | US={settings.us_commission_pct:.3f}% | "
-        f"CRYPTO={settings.crypto_commission_pct:.3f}%  |  "
-        f"Slippage: {settings.slippage_bps_set}/{settings.slippage_bps_us}/{settings.slippage_bps_crypto} bps",
+        f"CRYPTO={settings.crypto_commission_pct:.3f}% | GOLD={settings.gold_commission_pct:.3f}%  |  "
+        f"Slippage: {settings.slippage_bps_set}/{settings.slippage_bps_us}/{settings.slippage_bps_crypto}/{settings.slippage_bps_gold} bps",
         "",
     ]
-    markets: list[MarketCode] = ["SET", "US", "CRYPTO"]
+    markets: list[MarketCode] = ["SET", "US", "CRYPTO", "GOLD"]
     for mkt in markets:
         group = [r for r in results if r.market == mkt]
         if not group:
@@ -618,8 +620,9 @@ def save_backtest_to_postgres(
                 INSERT INTO backtest_runs (
                     source, market_filter, warmup_bars, apply_blackout,
                     set_commission_pct, us_commission_pct, crypto_commission_pct,
-                    slippage_bps_set, slippage_bps_us, slippage_bps_crypto
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    slippage_bps_set, slippage_bps_us, slippage_bps_crypto,
+                    gold_commission_pct, slippage_bps_gold
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
                 (
@@ -633,6 +636,8 @@ def save_backtest_to_postgres(
                     settings.slippage_bps_set,
                     settings.slippage_bps_us,
                     settings.slippage_bps_crypto,
+                    settings.gold_commission_pct,
+                    settings.slippage_bps_gold,
                 ),
             )
             run_id = int(cur.fetchone()[0])
@@ -701,7 +706,7 @@ def save_backtest_to_postgres(
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Offline Phase 1 A/B Backtest (A/B/C/D)")
     parser.add_argument("--source", choices=("postgres", "yfinance", "csv", "sample"), default="postgres")
-    parser.add_argument("--market", choices=("ALL", "SET", "US", "CRYPTO"), default="ALL")
+    parser.add_argument("--market", choices=("ALL", "SET", "US", "CRYPTO", "GOLD"), default="ALL")
     parser.add_argument("--symbols", nargs="*", default=None)
     parser.add_argument("--csv-dir", default=None)
     parser.add_argument("--cache-dir", default=None)
@@ -723,7 +728,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         results: list[VariantMetrics] = []
         target_markets: tuple[MarketCode, ...] = (
-            ("SET", "US", "CRYPTO") if args.market == "ALL" else (args.market,)
+            ("SET", "US", "CRYPTO", "GOLD") if args.market == "ALL" else (args.market,)
         )
         for mkt in target_markets:
             mkt_inputs = [x for x in inputs if x.market == mkt]

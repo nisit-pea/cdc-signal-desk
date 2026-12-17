@@ -6,12 +6,14 @@ on:
     - cron: '30 10 * * 1-5'
     # หุ้นสหรัฐฯ (US) ปิดตลาด 16:00 ET (EST = 21:00 UTC / EDT = 20:00 UTC) -> รัน 04:45 น. ICT (21:45 UTC จันทร์-ศุกร์)
     - cron: '45 21 * * 1-5'
+    # ทองคำโลก (GOLD / COMEX GC=F) ปิดแท่ง ~22:00 UTC -> รัน 05:30 น. ICT (22:30 UTC จันทร์-ศุกร์)
+    - cron: '30 22 * * 1-5'
     # คริปโต (CRYPTO) ปิดแท่งรายวัน 00:00 UTC (07:00 น. ICT) -> รัน 07:30 น. ICT (00:30 UTC ทุกวัน)
     - cron: '30 0 * * *'
   workflow_dispatch:
     inputs:
       market:
-        description: 'เลือกตลาดที่ต้องการซิงก์ (ALL / SET / US / CRYPTO)'
+        description: 'เลือกตลาดที่ต้องการซิงก์ (ALL / SET / US / CRYPTO / GOLD)'
         required: true
         default: 'ALL'
         type: choice
@@ -20,6 +22,7 @@ on:
           - SET
           - US
           - CRYPTO
+          - GOLD
 
 permissions:
   contents: read
@@ -83,6 +86,8 @@ jobs:
             TARGET_MARKET="SET"
           elif [ "${EVENT_SCHEDULE}" = "45 21 * * 1-5" ]; then
             TARGET_MARKET="US"
+          elif [ "${EVENT_SCHEDULE}" = "30 22 * * 1-5" ]; then
+            TARGET_MARKET="GOLD"
           elif [ "${EVENT_SCHEDULE}" = "30 0 * * *" ]; then
             TARGET_MARKET="CRYPTO"
           else

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       market:
-        description: 'เลือกตลาดที่ต้องการ Backtest (ALL / SET / US / CRYPTO)'
+        description: 'เลือกตลาดที่ต้องการ Backtest (ALL / SET / US / CRYPTO / GOLD)'
         required: true
         default: 'ALL'
         type: choice
@@ -16,6 +16,7 @@ on:
           - SET
           - US
           - CRYPTO
+          - GOLD
       apply_blackout:
         description: 'เปิดใช้ Corporate Action Entry Blackout (XD/SPLIT)'
         required: true

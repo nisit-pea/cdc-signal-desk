@@ -5,7 +5,7 @@ import { dbQueryStrict, hasDatabaseUrl } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
-type TargetAccount = 'ALL' | 'SET' | 'US' | 'CRYPTO';
+type TargetAccount = 'ALL' | 'SET' | 'US' | 'CRYPTO' | 'GOLD';
 
 export async function POST(request: NextRequest) {
     if (!hasDatabaseUrl()) {
@@ -20,21 +20,28 @@ export async function POST(request: NextRequest) {
             accountId?: string;
         };
         const raw = (body.accountId ?? 'ALL').trim().toUpperCase();
-        if (raw !== 'ALL' && raw !== 'SET' && raw !== 'US' && raw !== 'CRYPTO') {
+        if (
+            raw !== 'ALL' &&
+            raw !== 'SET' &&
+            raw !== 'US' &&
+            raw !== 'CRYPTO' &&
+            raw !== 'GOLD'
+        ) {
             return NextResponse.json(
-                { error: 'accountId must be ALL, SET, US, or CRYPTO' },
+                { error: 'accountId must be ALL, SET, US, CRYPTO, or GOLD' },
                 { status: 400 },
             );
         }
         const target: TargetAccount = raw;
-        const targets: Array<'SET' | 'US' | 'CRYPTO'> =
-            target === 'ALL' ? ['SET', 'US', 'CRYPTO'] : [target];
+        const targets: Array<'SET' | 'US' | 'CRYPTO' | 'GOLD'> =
+            target === 'ALL' ? ['SET', 'US', 'CRYPTO', 'GOLD'] : [target];
 
         const { settings } = await getSettings();
-        const capMap: Record<'SET' | 'US' | 'CRYPTO', number> = {
+        const capMap: Record<'SET' | 'US' | 'CRYPTO' | 'GOLD', number> = {
             SET: settings.setCapitalThb,
             US: settings.usCapitalUsd,
             CRYPTO: settings.cryptoCapitalUsd ?? 10000,
+            GOLD: settings.goldCapitalUsd ?? 10000,
         };
 
         for (const acc of targets) {

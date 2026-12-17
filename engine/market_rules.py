@@ -34,14 +34,16 @@ from decimal import Decimal, ROUND_FLOOR
 import math
 from typing import Literal, Optional, Sequence
 
-MarketCode = Literal["SET", "US", "CRYPTO"]
+MarketCode = Literal["SET", "US", "CRYPTO", "GOLD"]
 CorporateActionType = Literal["XD", "SPLIT"]
 CorporateActionSource = Literal["YFINANCE", "MANUAL"]
 BlackoutStatus = Literal["BLACKOUT_XD", "BLACKOUT_SPLIT"]
 
 CRYPTO_TICK_SIZE: float = 1e-8
+GOLD_TICK_SIZE: float = 0.10
 US_QTY_STEP: float = 0.000001
 CRYPTO_QTY_STEP: float = 0.00000001
+GOLD_QTY_STEP: float = 0.01
 _CRYPTO_TICK_DEC = Decimal("0.00000001")
 
 
@@ -141,6 +143,8 @@ def get_tick_size(price: float, market: MarketCode = "SET") -> float:
     """Return valid tick size for SET (effective 16 Nov 2026), US, or CRYPTO."""
     if market == "CRYPTO":
         return CRYPTO_TICK_SIZE
+    if market == "GOLD":
+        return GOLD_TICK_SIZE
     if market == "US":
         return 0.01
     return get_set_tick_size_2026(price)
@@ -159,8 +163,9 @@ def floor_to_valid_tick(price: float, market: MarketCode = "SET") -> float:
         floored_dec = Decimal(str(price)).quantize(_CRYPTO_TICK_DEC, rounding=ROUND_FLOOR)
         return max(CRYPTO_TICK_SIZE, float(floored_dec))
 
+    min_floor = GOLD_TICK_SIZE if market == "GOLD" else 0.01
     if not math.isfinite(price) or price <= 0.0:
-        return 0.01
+        return min_floor
 
     tick = get_tick_size(price, market)
     scale = 10_000
@@ -168,7 +173,7 @@ def floor_to_valid_tick(price: float, market: MarketCode = "SET") -> float:
     scaled_price = math.floor(price * scale + 1e-9)
     scaled_tick = round(tick * scale)
     floored = (scaled_price // scaled_tick) * scaled_tick
-    return max(0.01, round(floored / scale, 2))
+    return max(min_floor, round(floored / scale, 2))
 
 
 # Canonical short alias matching pipeline / spec naming
@@ -179,6 +184,8 @@ def get_qty_step(raw_price: float, market: MarketCode) -> float:
     """Return canonical quantity step for a market."""
     if market == "CRYPTO":
         return CRYPTO_QTY_STEP
+    if market == "GOLD":
+        return GOLD_QTY_STEP
     if market == "US":
         return US_QTY_STEP
     return 50.0 if raw_price >= 500.0 else 100.0
@@ -239,7 +246,7 @@ def compute_raw_atr_stop(
     market: MarketCode,
 ) -> float:
     """Translate adjusted Wilder ATR distance to raw price space and floor to tick."""
-    floor_min = CRYPTO_TICK_SIZE if market == "CRYPTO" else 0.01
+    floor_min = CRYPTO_TICK_SIZE if market == "CRYPTO" else (GOLD_TICK_SIZE if market == "GOLD" else 0.01)
     raw_ratio = (raw_close / adj_close) if adj_close > 0.0 else 1.0
     raw_stop_unrounded = max(floor_min, raw_close - atr_adj * atr_multiplier * raw_ratio)
     return floor_to_valid_tick(raw_stop_unrounded, market)
@@ -297,7 +304,7 @@ def calculate_position_size(
             "calculate_position_size requires entry_price/raw_entry_price and equity/portfolio_capital"
         )
 
-    floor_min = CRYPTO_TICK_SIZE if market == "CRYPTO" else 0.01
+    floor_min = CRYPTO_TICK_SIZE if market == "CRYPTO" else (GOLD_TICK_SIZE if market == "GOLD" else 0.01)
     price_decimals = 8 if market == "CRYPTO" else 2
     risk_decimals = 8 if market == "CRYPTO" else 4
 
@@ -432,7 +439,7 @@ def evaluate_entry_blackout(
     - SPLIT: T+1 in [ex_date - 3 business days, ex_date + 1 business day]
     - If both overlap, BLACKOUT_SPLIT takes precedence.
     """
-    if market == "CRYPTO" or not actions:
+    if market in ("CRYPTO", "GOLD") or not actions:
         return None
     try:
         ref = date.fromisoformat(signal_date)

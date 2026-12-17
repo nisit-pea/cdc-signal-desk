@@ -19,7 +19,7 @@ from datetime import date
 from typing import Any, Optional
 
 LONG_ENTRY_SIGNALS = ("BUY_SIGNAL", "FIRST_GREEN_BUY", "RE_ENTRY")
-VALID_MARKETS = ("SET", "US", "CRYPTO")
+VALID_MARKETS = ("SET", "US", "CRYPTO", "GOLD")
 
 
 @dataclass(frozen=True)
@@ -33,9 +33,11 @@ class PaperSettings:
     set_commission_pct: float = 0.075
     us_commission_pct: float = 0.15
     crypto_commission_pct: float = 0.25
+    gold_commission_pct: float = 0.10
     slippage_bps_set: int = 5
     slippage_bps_us: int = 5
     slippage_bps_crypto: int = 10
+    slippage_bps_gold: int = 5
 
     def commission_pct_for(self, market: str) -> float:
         m = market.upper()
@@ -43,6 +45,8 @@ class PaperSettings:
             return self.set_commission_pct
         if m == "CRYPTO":
             return self.crypto_commission_pct
+        if m == "GOLD":
+            return self.gold_commission_pct
         return self.us_commission_pct
 
     def slippage_bps_for(self, market: str) -> int:
@@ -51,6 +55,8 @@ class PaperSettings:
             return self.slippage_bps_set
         if m == "CRYPTO":
             return self.slippage_bps_crypto
+        if m == "GOLD":
+            return self.slippage_bps_gold
         return self.slippage_bps_us
 
 
@@ -81,6 +87,8 @@ def get_qty_step(
         return float(db_qty_step)
     if m == "CRYPTO":
         return 0.000001
+    if m == "GOLD":
+        return 0.01
     return 0.0001
 
 
@@ -186,7 +194,8 @@ def _load_settings(cur: Any) -> PaperSettings:
         SELECT risk_per_trade_pct, max_position_pct, round_set_lot,
                corp_action_guard_enabled, atr_stop_multiplier, atr_caution_multiplier,
                set_commission_pct, us_commission_pct, crypto_commission_pct,
-               slippage_bps_set, slippage_bps_us, slippage_bps_crypto
+               slippage_bps_set, slippage_bps_us, slippage_bps_crypto,
+               gold_commission_pct, slippage_bps_gold
         FROM user_settings
         WHERE id = 1
         LIMIT 1
@@ -208,6 +217,8 @@ def _load_settings(cur: Any) -> PaperSettings:
         slippage_bps_set=int(row[9] if row[9] is not None else 5),
         slippage_bps_us=int(row[10] if row[10] is not None else 5),
         slippage_bps_crypto=int(row[11] if row[11] is not None else 10),
+        gold_commission_pct=float(row[12] if row[12] is not None else 0.10),
+        slippage_bps_gold=int(row[13] if row[13] is not None else 5),
     )
 
 
@@ -351,9 +362,9 @@ def run_paper_trading_for_market(conn: Any, market: str) -> dict[str, Any]:
             )
             has_exit_sig = cur.fetchone() is not None
 
-            # Check XD corporate action on t_date (non-CRYPTO)
+            # Check XD corporate action on t_date (SET / US only; skip CRYPTO & GOLD)
             is_ex_today = False
-            if mkt != "CRYPTO":
+            if mkt not in ("CRYPTO", "GOLD"):
                 cur.execute(
                     """
                     SELECT 1 FROM corporate_actions
@@ -370,7 +381,7 @@ def run_paper_trading_for_market(conn: Any, market: str) -> dict[str, Any]:
                 active_signal=st["active_signal"],
                 has_exit_signal_today=has_exit_sig,
                 is_ex_date_today=is_ex_today,
-                corp_action_guard_enabled=settings.corp_action_guard_enabled and mkt != "CRYPTO",
+                corp_action_guard_enabled=settings.corp_action_guard_enabled and mkt not in ("CRYPTO", "GOLD"),
             )
 
             if exit_reason:

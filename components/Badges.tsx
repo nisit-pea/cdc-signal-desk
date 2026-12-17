@@ -19,9 +19,8 @@ export function ZoneBadge({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full type-label-md whitespace-nowrap ${
-        compact ? 'px-2.5 py-0.5' : 'px-3 py-1'
-      }`}
+      className={`inline-flex items-center gap-1.5 rounded-full type-label-md whitespace-nowrap ${compact ? 'px-2.5 py-0.5' : 'px-3 py-1'
+        }`}
       style={{ backgroundColor: bg, color: fg }}
     >
       {variant === 'tint' && (
@@ -37,12 +36,21 @@ export function ZoneBadge({
 
 export function MarketTag({ market }: { market: WatchlistMarket }) {
   const isSet = market === 'SET';
+  const isGold = market === 'GOLD';
   return (
     <span
       className="inline-flex items-center rounded-full px-2.5 py-0.5 type-label-md whitespace-nowrap"
       style={{
-        backgroundColor: isSet ? 'var(--color-primary-tint)' : 'var(--color-surface-subtle)',
-        color: isSet ? 'var(--color-on-primary-tint)' : 'var(--color-ink)',
+        backgroundColor: isSet
+          ? 'var(--color-primary-tint)'
+          : isGold
+            ? 'var(--zone-yellow-tint)'
+            : 'var(--color-surface-subtle)',
+        color: isSet
+          ? 'var(--color-on-primary-tint)'
+          : isGold
+            ? 'var(--zone-yellow-on-tint)'
+            : 'var(--color-ink)',
       }}
     >
       {market}

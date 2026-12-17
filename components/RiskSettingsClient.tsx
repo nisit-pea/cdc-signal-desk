@@ -26,7 +26,10 @@ export function RiskSettingsClient({
     setSavedOk(false);
   };
 
-  const totalCapitalThb = form.setCapitalThb + form.usCapitalUsd * form.usdThbRate;
+  const cryptoCapUsd = form.cryptoCapitalUsd ?? 10_000;
+  const goldCapUsd = form.goldCapitalUsd ?? 10_000;
+  const totalUsdCapital = form.usCapitalUsd + cryptoCapUsd + goldCapUsd;
+  const totalCapitalThb = form.setCapitalThb + totalUsdCapital * form.usdThbRate;
   const maxRiskSetThb = (form.setCapitalThb * form.riskPerTradePct) / 100;
   const maxRiskUsUsd = (form.usCapitalUsd * form.riskPerTradePct) / 100;
 
@@ -51,7 +54,17 @@ export function RiskSettingsClient({
   };
 
   const handleReset = () => {
-    setForm({ ...DEFAULT_USER_SETTINGS });
+    setForm({
+      ...DEFAULT_USER_SETTINGS,
+      cryptoCapitalUsd: 10_000,
+      cryptoCommissionPct: 0.25,
+      goldCapitalUsd: 10_000,
+      goldCommissionPct: 0.1,
+      slippageBpsSet: 5,
+      slippageBpsUs: 5,
+      slippageBpsCrypto: 10,
+      slippageBpsGold: 5,
+    });
     setSavedOk(false);
   };
 
@@ -108,8 +121,8 @@ export function RiskSettingsClient({
               {formatCompactCurrency(totalCapitalThb, 'THB')}
             </p>
             <p className="type-mono-sm text-white/75 mt-1">
-              SET {formatCompactCurrency(form.setCapitalThb, 'THB')} + US{' '}
-              {formatCompactCurrency(form.usCapitalUsd, 'USD')}
+              SET {formatCompactCurrency(form.setCapitalThb, 'THB')} + USD{' '}
+              {formatCompactCurrency(totalUsdCapital, 'USD')} (US/Crypto/Gold)
             </p>
           </div>
 
@@ -161,11 +174,10 @@ export function RiskSettingsClient({
           <button
             type="button"
             onClick={() => setTheme('light')}
-            className={`inline-flex items-center gap-2 rounded-full px-4 py-2 type-label-lg cursor-pointer ui-transition ${
-              activeTheme === 'light'
-                ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-                : 'text-[var(--color-ink)] hover:text-[var(--color-primary)]'
-            }`}
+            className={`inline-flex items-center gap-2 rounded-full px-4 py-2 type-label-lg cursor-pointer ui-transition ${activeTheme === 'light'
+              ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+              : 'text-[var(--color-ink)] hover:text-[var(--color-primary)]'
+              }`}
           >
             <Sun className="h-4 w-4" strokeWidth={1.5} />
             <span>Light Mode</span>
@@ -173,11 +185,10 @@ export function RiskSettingsClient({
           <button
             type="button"
             onClick={() => setTheme('dark')}
-            className={`inline-flex items-center gap-2 rounded-full px-4 py-2 type-label-lg cursor-pointer ui-transition ${
-              activeTheme === 'dark'
-                ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-                : 'text-[var(--color-ink)] hover:text-[var(--color-primary)]'
-            }`}
+            className={`inline-flex items-center gap-2 rounded-full px-4 py-2 type-label-lg cursor-pointer ui-transition ${activeTheme === 'dark'
+              ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+              : 'text-[var(--color-ink)] hover:text-[var(--color-primary)]'
+              }`}
           >
             <Moon className="h-4 w-4" strokeWidth={1.5} />
             <span>Dark Mode</span>
@@ -194,11 +205,11 @@ export function RiskSettingsClient({
               พอร์ตอ้างอิงและกรอบความเสี่ยง (Portfolio &amp; ATR Risk)
             </h2>
             <p className="type-body-sm text-[var(--color-muted)]">
-              กำหนดขนาดพอร์ต SET/US, Risk % ต่อไม้, เพดานต่อหุ้น และตัวคูณ ATR Stop
+              กำหนดขนาดพอร์ตทั้ง 4 ตลาด (SET/US/CRYPTO/GOLD), Risk % ต่อไม้ และตัวคูณ ATR Stop
             </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
                 พอร์ต SET (THB)
@@ -229,17 +240,45 @@ export function RiskSettingsClient({
 
             <div>
               <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
-                อัตราแลกเปลี่ยน USD/THB
+                พอร์ต CRYPTO (USD)
               </label>
               <input
                 type="number"
-                min={1}
-                step={0.1}
-                value={form.usdThbRate}
-                onChange={(e) => update('usdThbRate', Math.max(1, Number(e.target.value) || 34.5))}
+                min={0}
+                step={1000}
+                value={cryptoCapUsd}
+                onChange={(e) => update('cryptoCapitalUsd', Math.max(0, Number(e.target.value) || 0))}
                 className="cobalt-input h-11 w-full px-4 type-mono-md"
               />
             </div>
+
+            <div>
+              <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
+                พอร์ต GOLD (USD)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step={1000}
+                value={goldCapUsd}
+                onChange={(e) => update('goldCapitalUsd', Math.max(0, Number(e.target.value) || 0))}
+                className="cobalt-input h-11 w-full px-4 type-mono-md"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
+              อัตราแลกเปลี่ยน USD/THB
+            </label>
+            <input
+              type="number"
+              min={1}
+              step={0.1}
+              value={form.usdThbRate}
+              onChange={(e) => update('usdThbRate', Math.max(1, Number(e.target.value) || 34.5))}
+              className="cobalt-input h-11 w-full px-4 type-mono-md"
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -379,6 +418,46 @@ export function RiskSettingsClient({
               />
               <p className="type-body-sm text-[var(--color-muted)] mt-1">
                 ใส่ 0.00 สำหรับโบรกเกอร์ US ค่าคอม 0%
+              </p>
+            </div>
+
+            <div>
+              <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
+                ค่าธรรมเนียม CRYPTO ต่อขา (%)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={2}
+                step={0.01}
+                value={form.cryptoCommissionPct ?? 0.25}
+                onChange={(e) =>
+                  update('cryptoCommissionPct', Math.max(0, Number(e.target.value) || 0))
+                }
+                className="cobalt-input h-11 w-full px-4 type-mono-md"
+              />
+              <p className="type-body-sm text-[var(--color-muted)] mt-1">
+                ค่าเริ่มต้น 0.25% ต่อขา (เช่น Bitkub)
+              </p>
+            </div>
+
+            <div>
+              <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
+                ค่าธรรมเนียม GOLD ต่อขา (%)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={2}
+                step={0.01}
+                value={form.goldCommissionPct ?? 0.1}
+                onChange={(e) =>
+                  update('goldCommissionPct', Math.max(0, Number(e.target.value) || 0))
+                }
+                className="cobalt-input h-11 w-full px-4 type-mono-md"
+              />
+              <p className="type-body-sm text-[var(--color-muted)] mt-1">
+                ค่าเริ่มต้น 0.10% ต่อขา (GC=F · Step 0.01 oz)
               </p>
             </div>
           </div>

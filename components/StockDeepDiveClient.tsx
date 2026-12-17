@@ -19,6 +19,7 @@ import {
 } from '@/lib/format';
 import {
   CRYPTO_TICK_SIZE,
+  GOLD_TICK_SIZE,
   calculatePositionSizeWithFees,
   floorToValidTick,
 } from '@/lib/market-rules';
@@ -51,15 +52,16 @@ function formatInputPrice(value: number, isCrypto: boolean): string {
 function formatQty(value: number, market: MarketCode): string {
   if (market === 'SET') return formatInteger(value);
   if (!Number.isFinite(value) || value <= 0) return '0';
-  const maxDigits = market === 'CRYPTO' ? 8 : 6;
+  const maxDigits = market === 'CRYPTO' ? 8 : market === 'GOLD' ? 2 : 6;
   return value.toLocaleString('en-US', {
-    minimumFractionDigits: 0,
+    minimumFractionDigits: market === 'GOLD' ? 2 : 0,
     maximumFractionDigits: maxDigits,
   });
 }
 
 function formatStepLabel(step: number, market: MarketCode): string {
   if (market === 'SET') return `Board Lot ${step}`;
+  if (market === 'GOLD') return `Step ${step.toFixed(2)} oz`;
   if (market === 'US') return `Step ${step.toFixed(6).replace(/0+$/, '') || '1'}`;
   return `Step ${step.toFixed(8).replace(/0+$/, '')}`;
 }
@@ -89,22 +91,33 @@ function TonePill({
 export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
   const { stock, bars, divergences, settings, allSymbols } = data;
   const mkt: MarketCode =
-    stock.market === 'SET' ? 'SET' : stock.market === 'CRYPTO' ? 'CRYPTO' : 'US';
+    stock.market === 'SET'
+      ? 'SET'
+      : stock.market === 'CRYPTO'
+        ? 'CRYPTO'
+        : stock.market === 'GOLD'
+          ? 'GOLD'
+          : 'US';
   const isCrypto = mkt === 'CRYPTO';
-  const minFloor = isCrypto ? CRYPTO_TICK_SIZE : 0.01;
+  const isGold = mkt === 'GOLD';
+  const minFloor = isCrypto ? CRYPTO_TICK_SIZE : isGold ? GOLD_TICK_SIZE : 0.01;
 
   const defaultCap =
     mkt === 'SET'
       ? settings.setCapitalThb
       : isCrypto
         ? (settings.cryptoCapitalUsd ?? 10_000)
-        : settings.usCapitalUsd;
+        : isGold
+          ? (settings.goldCapitalUsd ?? 10_000)
+          : settings.usCapitalUsd;
   const defaultComm =
     mkt === 'SET'
       ? settings.setCommissionPct
       : isCrypto
         ? (settings.cryptoCommissionPct ?? 0.25)
-        : settings.usCommissionPct;
+        : isGold
+          ? (settings.goldCommissionPct ?? 0.1)
+          : settings.usCommissionPct;
 
   const [entryPrice, setEntryPrice] = useState<string>(
     formatInputPrice(stock.lastRawClose, isCrypto),
@@ -492,7 +505,9 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                   ? 'Tick Size ตลท. 16 พ.ย. 2569'
                   : isCrypto
                     ? 'Crypto Precision 8 ตำแหน่ง'
-                    : 'US Fractional 6 ตำแหน่ง'}{' '}
+                    : isGold
+                      ? 'COMEX Gold Tick $0.10'
+                      : 'US Fractional 6 ตำแหน่ง'}{' '}
                 · {formatStepLabel(calc.boardLot, mkt)} · รวมค่าคอมไป-กลับ
               </p>
             </div>
@@ -512,7 +527,7 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
             <div className="hero-gradient rounded-[28px] p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="type-label-md text-white/80">
-                  {isCrypto ? 'จำนวนหน่วยที่แนะนำ' : 'จำนวนหุ้นที่แนะนำ'}
+                  {isGold ? 'ปริมาณทองคำที่แนะนำ' : isCrypto ? 'จำนวนหน่วยที่แนะนำ' : 'จำนวนหุ้นที่แนะนำ'}
                 </span>
                 <span className="rounded-full bg-white/15 px-2.5 py-0.5 type-label-md text-white">
                   {formatStepLabel(calc.boardLot, mkt)}
@@ -523,7 +538,9 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
                 <span className="type-display-lg text-white tabular-nums">
                   {formatQty(calc.shares, mkt)}
                 </span>
-                <span className="type-body-md text-white/80">{isCrypto ? 'หน่วย' : 'หุ้น'}</span>
+                <span className="type-body-md text-white/80">
+                  {isGold ? 'oz' : isCrypto ? 'หน่วย' : 'หุ้น'}
+                </span>
               </div>
 
               {calc.cappedByMaxPosition && calc.shares > 0 && (

@@ -35,7 +35,13 @@ CREATE TABLE IF NOT EXISTS user_settings (
                                     CHECK (us_dividend_wht_pct BETWEEN 0 AND 100),
     slippage_bps_set            INTEGER NOT NULL DEFAULT 5 CHECK (slippage_bps_set >= 0),
     slippage_bps_us             INTEGER NOT NULL DEFAULT 5 CHECK (slippage_bps_us >= 0),
-    slippage_bps_crypto         INTEGER NOT NULL DEFAULT 10 CHECK (slippage_bps_crypto >= 0)
+    slippage_bps_crypto         INTEGER NOT NULL DEFAULT 10 CHECK (slippage_bps_crypto >= 0),
+    -- Phase 4.3 Additions (Gold Spot / Cash Long-Only)
+    gold_capital_usd            NUMERIC(16, 2) NOT NULL DEFAULT 10000.00
+                                    CHECK (gold_capital_usd >= 0),
+    gold_commission_pct         NUMERIC(6, 4) NOT NULL DEFAULT 0.1000
+                                    CHECK (gold_commission_pct >= 0),
+    slippage_bps_gold           INTEGER NOT NULL DEFAULT 5 CHECK (slippage_bps_gold >= 0)
 );
 
 INSERT INTO user_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
@@ -53,7 +59,7 @@ CREATE TABLE IF NOT EXISTS watchlist_symbols (
     is_tradable     BOOLEAN NOT NULL DEFAULT TRUE,
     qty_step        NUMERIC(18, 8) NOT NULL DEFAULT 1 CHECK (qty_step > 0),
     CONSTRAINT watchlist_symbols_market_check
-        CHECK (market IN ('SET', 'US', 'CRYPTO', 'INDEX'))
+        CHECK (market IN ('SET', 'US', 'CRYPTO', 'GOLD', 'INDEX'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_watchlist_active_market
@@ -181,8 +187,8 @@ CREATE INDEX IF NOT EXISTS idx_signals_log_date_desc
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS demo_accounts (
-    account_id      TEXT PRIMARY KEY CHECK (account_id IN ('SET', 'US', 'CRYPTO')),
-    market          TEXT NOT NULL CHECK (market IN ('SET', 'US', 'CRYPTO')),
+    account_id      TEXT PRIMARY KEY CHECK (account_id IN ('SET', 'US', 'CRYPTO', 'GOLD')),
+    market          TEXT NOT NULL CHECK (market IN ('SET', 'US', 'CRYPTO', 'GOLD')),
     currency        TEXT NOT NULL CHECK (currency IN ('THB', 'USD')),
     initial_capital NUMERIC(18, 4) NOT NULL CHECK (initial_capital > 0),
     cash_balance    NUMERIC(18, 4) NOT NULL CHECK (cash_balance >= 0),
@@ -194,7 +200,7 @@ CREATE TABLE IF NOT EXISTS demo_trades (
     id                  BIGSERIAL PRIMARY KEY,
     account_id          TEXT NOT NULL REFERENCES demo_accounts (account_id) ON DELETE CASCADE,
     symbol              TEXT NOT NULL,
-    market              TEXT NOT NULL CHECK (market IN ('SET', 'US', 'CRYPTO')),
+    market              TEXT NOT NULL CHECK (market IN ('SET', 'US', 'CRYPTO', 'GOLD')),
     currency            TEXT NOT NULL CHECK (currency IN ('THB', 'USD')),
     status              TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'CLOSED')),
     signal_tag          TEXT NOT NULL,
@@ -297,13 +303,15 @@ CREATE TABLE IF NOT EXISTS backtest_runs (
     crypto_commission_pct  NUMERIC(8, 4),
     slippage_bps_set       INTEGER,
     slippage_bps_us        INTEGER,
-    slippage_bps_crypto    INTEGER
+    slippage_bps_crypto    INTEGER,
+    gold_commission_pct    NUMERIC(8, 4),
+    slippage_bps_gold      INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS backtest_results (
     id                 BIGSERIAL PRIMARY KEY,
     run_id             BIGINT NOT NULL REFERENCES backtest_runs (id) ON DELETE CASCADE,
-    market             TEXT NOT NULL CHECK (market IN ('SET', 'US', 'CRYPTO')),
+    market             TEXT NOT NULL CHECK (market IN ('SET', 'US', 'CRYPTO', 'GOLD')),
     currency           TEXT NOT NULL CHECK (currency IN ('THB', 'USD')),
     variant            TEXT NOT NULL CHECK (variant IN ('A', 'B', 'C', 'D')),
     label              TEXT NOT NULL,
@@ -325,3 +333,18 @@ CREATE TABLE IF NOT EXISTS backtest_results (
 
 CREATE INDEX IF NOT EXISTS idx_backtest_results_run_market
     ON backtest_results (run_id, market, variant);
+
+INSERT INTO demo_accounts (account_id, market, currency, initial_capital, cash_balance, started_at)
+SELECT 'GOLD', 'GOLD', 'USD',
+       COALESCE((SELECT gold_capital_usd FROM user_settings WHERE id = 1), 10000),
+       COALESCE((SELECT gold_capital_usd FROM user_settings WHERE id = 1), 10000),
+       CURRENT_DATE
+ON CONFLICT (account_id) DO NOTHING;
+
+INSERT INTO watchlist_symbols (
+    symbol, name, thai_name, market, sector, currency, is_active, is_tradable, qty_step
+) VALUES (
+    'GC=F', 'COMEX Gold Futures', 'ทองคำโลก (COMEX Gold)', 'GOLD',
+    'Gold & Commodities', 'USD', TRUE, TRUE, 0.01
+)
+ON CONFLICT (symbol) DO NOTHING;

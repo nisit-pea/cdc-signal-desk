@@ -59,7 +59,7 @@ from .state_machine import (
     run_role_based_state_machine,
 )
 
-MarketFilter = Literal["ALL", "SET", "US", "CRYPTO"]
+MarketFilter = Literal["ALL", "SET", "US", "CRYPTO", "GOLD"]
 SignalDirection = Literal["LONG", "SHORT", "NEUTRAL"]
 GateStatus = Literal[
     "PASS",
@@ -112,6 +112,8 @@ DEFAULT_WATCHLIST: tuple[WatchlistSymbol, ...] = (
     # Crypto (1D UTC closed bars)
     WatchlistSymbol("BTC-USD", "CRYPTO", "USD", "BTC-USD"),
     WatchlistSymbol("ETH-USD", "CRYPTO", "USD", "ETH-USD"),
+    # Gold (COMEX Gold Futures GC=F, Mode A Long-Only)
+    WatchlistSymbol("GC=F", "GOLD", "USD", "GC=F", qty_step=0.01),
 )
 
 
@@ -124,17 +126,20 @@ class PipelineSettings:
     set_capital_thb: float = 1_000_000.0
     us_capital_usd: float = 10_000.0
     crypto_capital_usd: float = 10_000.0
+    gold_capital_usd: float = 10_000.0
     usd_thb_rate: float = 34.5
     risk_per_trade_pct: float = 1.5
     max_position_pct: float = 20.0
     set_commission_pct: float = 0.075
     us_commission_pct: float = 0.15
     crypto_commission_pct: float = 0.25
+    gold_commission_pct: float = 0.10
     set_dividend_wht_pct: float = 10.0
     us_dividend_wht_pct: float = 15.0
     slippage_bps_set: int = 5
     slippage_bps_us: int = 5
     slippage_bps_crypto: int = 10
+    slippage_bps_gold: int = 5
     round_set_lot: bool = True
 
     def capital_for_market(self, market: MarketCode) -> float:
@@ -142,6 +147,8 @@ class PipelineSettings:
             return self.set_capital_thb
         if market == "CRYPTO":
             return self.crypto_capital_usd
+        if market == "GOLD":
+            return self.gold_capital_usd
         return self.us_capital_usd
 
     def commission_pct_for_market(self, market: MarketCode) -> float:
@@ -149,6 +156,8 @@ class PipelineSettings:
             return self.set_commission_pct
         if market == "CRYPTO":
             return self.crypto_commission_pct
+        if market == "GOLD":
+            return self.gold_commission_pct
         return self.us_commission_pct
 
     def slippage_bps_for_market(self, market: MarketCode) -> int:
@@ -156,6 +165,8 @@ class PipelineSettings:
             return self.slippage_bps_set
         if market == "CRYPTO":
             return self.slippage_bps_crypto
+        if market == "GOLD":
+            return self.slippage_bps_gold
         return self.slippage_bps_us
 
 
@@ -272,6 +283,8 @@ def resolve_symbol_calendar(
     curr = currency.strip().upper()
     if mkt == "CRYPTO":
         return "CRYPTO", "USD", False
+    if mkt == "GOLD":
+        return "GOLD", "USD", False
     if mkt == "SET":
         return "SET", "THB", False
     if mkt == "INDEX":
@@ -295,6 +308,9 @@ def _market_is_still_open_utc(market: str, now_utc: datetime) -> bool:
         return False
     if mkt == "SET":
         return (now_utc.hour, now_utc.minute) < (9, 45)
+    if mkt == "GOLD":
+        # COMEX Gold settles ~17:00 ET (22:00 UTC EST); conservative guard until 22:15 UTC
+        return (now_utc.hour, now_utc.minute) < (22, 15)
     return (now_utc.hour, now_utc.minute) < (21, 15)
 
 
@@ -381,7 +397,7 @@ def build_signal_log_rows(
     regime_by_date = {r.time: r for r in regime_series}
     stage_by_date = {s.time: s for s in stage_series}
     actions_for_gate: Sequence[CorporateActionEvent] = (
-        () if market == "CRYPTO" else corporate_actions
+        () if market in ("CRYPTO", "GOLD") else corporate_actions
     )
     price_digits = 8 if market == "CRYPTO" else 4
     atr_digits = 8 if market == "CRYPTO" else 6
@@ -726,7 +742,7 @@ def fetch_ohlcv_yfinance(
         drop_unclosed_today=drop_unclosed_today,
         now_utc=now_utc,
     )
-    if not sorted_bars or mkt == "CRYPTO" or yahoo_sym.startswith("^"):
+    if not sorted_bars or mkt in ("CRYPTO", "GOLD") or yahoo_sym.startswith("^"):
         return sorted_bars, []
 
     min_bar_date = sorted_bars[0].time
@@ -804,7 +820,7 @@ def fetch_ohlcv_yfinance_batch(
                 )
                 if not bars:
                     continue
-                if it.market == "CRYPTO" or it.yahoo_ticker.startswith("^") or it.is_index:
+                if it.market in ("CRYPTO", "GOLD") or it.yahoo_ticker.startswith("^") or it.is_index:
                     actions: list[CorporateActionEvent] = []
                 else:
                     min_bar_date = bars[0].time
@@ -868,6 +884,7 @@ def _generate_sample_bars(
         "AMD": 158.0,
         "BTC-USD": 65_000.0,
         "ETH-USD": 3_200.0,
+        "GC=F": 2_650.0,
     }
     price = base_map.get(item.symbol, 50.0)
     vol_pct = 0.024 if is_crypto else (0.012 if item.market == "SET" else 0.016)
@@ -938,6 +955,7 @@ def evaluate_symbol_phase1(
     set_capital_thb: float = 1_000_000.0,
     us_capital_usd: float = 10_000.0,
     crypto_capital_usd: float = 10_000.0,
+    gold_capital_usd: float = 10_000.0,
     risk_per_trade_pct: float = 1.5,
     max_position_pct: float = 20.0,
     round_set_lot: bool = True,
@@ -976,7 +994,9 @@ def evaluate_symbol_phase1(
         min_stop_floor=min_floor,
     )
     divergences = detect_non_repainting_divergences(computed, div_config or DivergenceConfig())
-    active_actions: Sequence[CorporateActionEvent] = () if is_crypto else corporate_actions
+    active_actions: Sequence[CorporateActionEvent] = (
+        () if item.market in ("CRYPTO", "GOLD") else corporate_actions
+    )
     ex_date_set = {a.ex_date for a in active_actions}
     role_snapshot = run_role_based_state_machine(
         computed,
@@ -1023,7 +1043,11 @@ def evaluate_symbol_phase1(
     capital = (
         set_capital_thb
         if item.market == "SET"
-        else (crypto_capital_usd if is_crypto else us_capital_usd)
+        else (
+            crypto_capital_usd
+            if is_crypto
+            else (gold_capital_usd if item.market == "GOLD" else us_capital_usd)
+        )
     )
     sizing: PositionSizingResult = calculate_position_size(
         raw_entry_price=latest.close,
@@ -1134,6 +1158,7 @@ def evaluate_symbol(
     set_capital_thb: float = 1_000_000.0,
     us_capital_usd: float = 10_000.0,
     crypto_capital_usd: float = 10_000.0,
+    gold_capital_usd: float = 10_000.0,
     risk_per_trade_pct: float = 1.5,
     max_position_pct: float = 20.0,
     round_set_lot: bool = True,
@@ -1148,6 +1173,7 @@ def evaluate_symbol(
         set_capital_thb=set_capital_thb,
         us_capital_usd=us_capital_usd,
         crypto_capital_usd=crypto_capital_usd,
+        gold_capital_usd=gold_capital_usd,
         risk_per_trade_pct=risk_per_trade_pct,
         max_position_pct=max_position_pct,
         round_set_lot=round_set_lot,
@@ -1210,7 +1236,8 @@ def load_pg_pipeline_settings(cur: Any) -> PipelineSettings:
                set_commission_pct, us_commission_pct, crypto_commission_pct,
                set_dividend_wht_pct, us_dividend_wht_pct,
                slippage_bps_set, slippage_bps_us, slippage_bps_crypto,
-               round_set_lot
+               round_set_lot,
+               gold_capital_usd, gold_commission_pct, slippage_bps_gold
         FROM user_settings
         WHERE id = 1
         """
@@ -1260,6 +1287,9 @@ def load_pg_pipeline_settings(cur: Any) -> PipelineSettings:
         slippage_bps_us=int(row[20]),
         slippage_bps_crypto=int(row[21]),
         round_set_lot=bool(row[22]),
+        gold_capital_usd=float(row[23]) if row[23] is not None else 10_000.0,
+        gold_commission_pct=float(row[24]) if row[24] is not None else 0.10,
+        slippage_bps_gold=int(row[25]) if row[25] is not None else 5,
     )
 
 
@@ -1287,7 +1317,7 @@ def load_pg_active_symbols(
         sym_s = str(sym).strip()
         mkt_s = str(db_mkt or "US").strip().upper()
         mkt_code, resolved_curr, is_index = resolve_symbol_calendar(sym_s, mkt_s, str(curr or ""))
-        if resolved_filter in ("SET", "US", "CRYPTO") and mkt_code != resolved_filter:
+        if resolved_filter in ("SET", "US", "CRYPTO", "GOLD") and mkt_code != resolved_filter:
             continue
         out.append(
             WatchlistSymbol(
@@ -1417,6 +1447,7 @@ _BENCHMARK_CANDIDATES: dict[MarketCode, tuple[str, ...]] = {
     "SET": ("^SET.BK", "TDEX.BK"),
     "US": ("^GSPC",),
     "CRYPTO": ("BTC-USD",),
+    "GOLD": ("^GSPC",),
 }
 
 
@@ -1990,7 +2021,7 @@ def run_pipeline(
 
                 # Preload corporate actions in 1 bulk query (eliminates N+1)
                 ca_symbols = [
-                    it.symbol for it in symbols if it.market != "CRYPTO" and not it.is_index
+                    it.symbol for it in symbols if it.market not in ("CRYPTO", "GOLD") and not it.is_index
                 ]
                 db_actions_map = load_pg_corporate_actions_bulk(cur, ca_symbols)
 
@@ -2051,7 +2082,7 @@ def run_pipeline(
                             )
                             continue
 
-                        if item.market == "CRYPTO" or item.is_index:
+                        if item.market in ("CRYPTO", "GOLD") or item.is_index:
                             merged_actions: list[CorporateActionEvent] = []
                         else:
                             db_actions = db_actions_map.get(item.symbol, [])
@@ -2083,6 +2114,7 @@ def run_pipeline(
                             set_capital_thb=settings.set_capital_thb,
                             us_capital_usd=settings.us_capital_usd,
                             crypto_capital_usd=settings.crypto_capital_usd,
+                            gold_capital_usd=settings.gold_capital_usd,
                             risk_per_trade_pct=settings.risk_per_trade_pct,
                             max_position_pct=settings.max_position_pct,
                             round_set_lot=settings.round_set_lot,
@@ -2169,6 +2201,7 @@ def run_pipeline(
                     set_capital_thb=settings.set_capital_thb,
                     us_capital_usd=settings.us_capital_usd,
                     crypto_capital_usd=settings.crypto_capital_usd,
+                    gold_capital_usd=settings.gold_capital_usd,
                     risk_per_trade_pct=settings.risk_per_trade_pct,
                     max_position_pct=settings.max_position_pct,
                     round_set_lot=settings.round_set_lot,
@@ -2226,12 +2259,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "market_pos",
         nargs="?",
         default=None,
-        choices=("ALL", "SET", "US", "CRYPTO"),
-        help="Optional positional market filter: SET | US | CRYPTO | ALL",
+        choices=("ALL", "SET", "US", "CRYPTO", "GOLD"),
+        help="Optional positional market filter: SET | US | CRYPTO | GOLD | ALL",
     )
     parser.add_argument("--source", choices=("yfinance", "sample"), default="yfinance")
     parser.add_argument("--sink", choices=("postgres", "sqlite", "none"), default="postgres")
-    parser.add_argument("--market", choices=("ALL", "SET", "US", "CRYPTO"), default=None)
+    parser.add_argument("--market", choices=("ALL", "SET", "US", "CRYPTO", "GOLD"), default=None)
     parser.add_argument("--period", default=_DEFAULT_HISTORY_PERIOD)
     parser.add_argument("--bars", type=int, default=PHASE1_MAX_HISTORY_BARS)
     parser.add_argument("--db-path", default="data/cdc_signals.db")

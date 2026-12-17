@@ -243,9 +243,9 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
               </p>
             </div>
 
-            {/* Capsule Filter: ทั้งหมด / SET / US / CRYPTO */}
+            {/* Capsule Filter: ทั้งหมด / SET / US / CRYPTO / GOLD */}
             <div className="inline-flex flex-wrap items-center rounded-full bg-[var(--color-surface-subtle)] p-1">
-              {(['ALL', 'SET', 'US', 'CRYPTO'] as const).map((mkt) => (
+              {(['ALL', 'SET', 'US', 'CRYPTO', 'GOLD'] as const).map((mkt) => (
                 <button
                   key={mkt}
                   type="button"
@@ -371,7 +371,7 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
               <div>
                 <h2 className="type-headline-md text-[var(--color-ink)]">สัดส่วน 6 โซนสี CDC</h2>
                 <p className="type-body-sm text-[var(--color-muted)]">
-                  Watchlist ({marketFilter === 'ALL' ? 'SET + US + CRYPTO' : marketFilter})
+                  Watchlist ({marketFilter === 'ALL' ? 'SET + US + CRYPTO + GOLD' : marketFilter})
                 </p>
               </div>
               <span className="rounded-full bg-[var(--color-surface-subtle)] px-3 py-1 type-mono-sm text-[var(--color-ink)]">

@@ -37,9 +37,14 @@ export async function POST(request: NextRequest) {
     }
 
     const rawMarket = (body.market ?? 'SET').trim().toUpperCase();
-    if (rawMarket !== 'SET' && rawMarket !== 'US' && rawMarket !== 'CRYPTO') {
+    if (
+      rawMarket !== 'SET' &&
+      rawMarket !== 'US' &&
+      rawMarket !== 'CRYPTO' &&
+      rawMarket !== 'GOLD'
+    ) {
       return NextResponse.json(
-        { error: 'ตลาดที่รองรับคือ SET, US หรือ CRYPTO เท่านั้น' },
+        { error: 'ตลาดที่รองรับคือ SET, US, CRYPTO หรือ GOLD เท่านั้น' },
         { status: 400 },
       );
     }

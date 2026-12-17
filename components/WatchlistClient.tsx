@@ -100,7 +100,7 @@ export function WatchlistClient({
     if (sec && sec.trim()) {
       setSectorFilter(sec.trim());
     }
-    if (mkt === 'SET' || mkt === 'US' || mkt === 'CRYPTO') {
+    if (mkt === 'SET' || mkt === 'US' || mkt === 'CRYPTO' || mkt === 'GOLD') {
       setMarketFilter(mkt);
     }
   }, []);
@@ -332,7 +332,7 @@ export function WatchlistClient({
             </span>
           </div>
           <p className="type-body-sm text-[var(--color-muted)] mt-1">
-            สแกน SET, US &amp; CRYPTO ด้วย 6 โซน CDC ActionZone V3, Weekly Stage (EMA 30W), Regime Gate และ Corporate Action Guard
+            สแกน SET, US, CRYPTO &amp; GOLD ด้วย 6 โซน CDC ActionZone V3, Weekly Stage (EMA 30W), Regime Gate และ Corporate Action Guard
           </p>
         </div>
 
@@ -388,7 +388,7 @@ export function WatchlistClient({
 
           <div className="flex flex-wrap items-center gap-3">
             <div className="inline-flex items-center rounded-full bg-[var(--color-surface-subtle)] p-1">
-              {(['ALL', 'SET', 'US', 'CRYPTO'] as const).map((mkt) => (
+              {(['ALL', 'SET', 'US', 'CRYPTO', 'GOLD'] as const).map((mkt) => (
                 <button
                   key={mkt}
                   type="button"
@@ -800,6 +800,7 @@ export function WatchlistClient({
                       { key: 'SET', label: 'SET (ไทย)' },
                       { key: 'US', label: 'US (สหรัฐฯ)' },
                       { key: 'CRYPTO', label: 'CRYPTO' },
+                      { key: 'GOLD', label: 'GOLD (ทองคำ)' },
                     ] as const
                   ).map((mkt) => (
                     <button
@@ -830,7 +831,9 @@ export function WatchlistClient({
                       ? 'เช่น SCB.BK, MINT.BK, GULF.BK'
                       : newMarket === 'CRYPTO'
                         ? 'เช่น BTC-USD, ETH-USD, SOL-USD'
-                        : 'เช่น GOOGL, PLTR, NFLX'
+                        : newMarket === 'GOLD'
+                          ? 'เช่น GC=F, MGC=F'
+                          : 'เช่น GOOGL, PLTR, NFLX'
                   }
                   className="cobalt-input h-11 w-full px-4 type-mono-md uppercase"
                   maxLength={16}
@@ -866,7 +869,11 @@ export function WatchlistClient({
                   value={newSector}
                   onChange={(e) => setNewSector(e.target.value)}
                   placeholder={
-                    newMarket === 'CRYPTO' ? 'เช่น Layer 1, DeFi' : 'เช่น Banking, Semiconductors'
+                    newMarket === 'CRYPTO'
+                      ? 'เช่น Layer 1, DeFi'
+                      : newMarket === 'GOLD'
+                        ? 'เช่น Gold & Commodities'
+                        : 'เช่น Banking, Semiconductors'
                   }
                   className="cobalt-input h-11 w-full px-4 type-body-md"
                 />

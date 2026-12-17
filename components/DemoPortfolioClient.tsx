@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Download, FileSpreadsheet, RefreshCw, RotateCcw, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
 import { downloadCsv, downloadXlsx, todayStamp, type ExportSheet } from '@/lib/export-utils';
 
-type AccountId = 'SET' | 'US' | 'CRYPTO';
+type AccountId = 'SET' | 'US' | 'CRYPTO' | 'GOLD';
 type TabKey = 'ALL' | AccountId;
 
 interface DemoAccount {
@@ -148,6 +148,9 @@ function fmtQty(val: number, market: AccountId): string {
     }
     if (market === 'CRYPTO') {
         return val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+    }
+    if (market === 'GOLD') {
+        return val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
     return val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 }
@@ -388,7 +391,7 @@ export function DemoPortfolioClient() {
     }, [loadData]);
 
     const handleReset = async () => {
-        const label = activeTab === 'ALL' ? 'ทั้ง 3 กระเป๋า (SET, US, CRYPTO)' : `กระเป๋า ${activeTab}`;
+        const label = activeTab === 'ALL' ? 'ทั้ง 4 กระเป๋า (SET, US, CRYPTO, GOLD)' : `กระเป๋า ${activeTab}`;
         const confirmed = window.confirm(
             `ยืนยันรีเซ็ตพอร์ตจำลอง ${label}?
 ประวัติไม้เทรด ธุรกรรม และกราฟ Equity จะถูกล้างและเริ่มนับใหม่ตั้งแต่วันนี้`,
@@ -647,7 +650,7 @@ export function DemoPortfolioClient() {
                         </span>
                     </div>
                     <p className="type-body-sm text-[var(--color-muted)] mt-1">
-                        พอร์ตจำลองจับคู่อัตโนมัติจากสัญญาณ Phase 1 (`is_executable = TRUE`) แยก 3 กระเป๋า SET (THB), US (USD) และ CRYPTO (USD)
+                        พอร์ตจำลองจับคู่อัตโนมัติจากสัญญาณ Phase 1 (`is_executable = TRUE`) แยก 4 กระเป๋า SET (THB), US (USD), CRYPTO (USD) และ GOLD (USD)
                     </p>
                 </div>
 
@@ -700,6 +703,7 @@ export function DemoPortfolioClient() {
                             { key: 'SET', label: 'SET (THB)' },
                             { key: 'US', label: 'US (USD)' },
                             { key: 'CRYPTO', label: 'CRYPTO (USD)' },
+                            { key: 'GOLD', label: 'GOLD (USD)' },
                         ] as const
                     ).map((tab) => (
                         <button

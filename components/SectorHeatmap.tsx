@@ -270,7 +270,7 @@ export function SectorHeatmap({
 
                     {/* Market Sync Filter */}
                     <div className="inline-flex flex-wrap items-center rounded-full bg-[var(--color-surface-subtle)] p-1">
-                        {(['ALL', 'SET', 'US', 'CRYPTO'] as const).map((mkt) => (
+                        {(['ALL', 'SET', 'US', 'CRYPTO', 'GOLD'] as const).map((mkt) => (
                             <button
                                 key={mkt}
                                 type="button"

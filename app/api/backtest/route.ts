@@ -36,11 +36,14 @@ export async function GET() {
             slippage_bps_set: number | null;
             slippage_bps_us: number | null;
             slippage_bps_crypto: number | null;
+            gold_commission_pct?: string | null;
+            slippage_bps_gold?: number | null;
         }>(
             `
       SELECT id, ran_at, source, market_filter, warmup_bars, apply_blackout,
              set_commission_pct, us_commission_pct, crypto_commission_pct,
-             slippage_bps_set, slippage_bps_us, slippage_bps_crypto
+             slippage_bps_set, slippage_bps_us, slippage_bps_crypto,
+             gold_commission_pct, slippage_bps_gold
       FROM backtest_runs
       ORDER BY ran_at DESC, id DESC
       LIMIT 1
@@ -60,7 +63,7 @@ export async function GET() {
 
         const rowsRes = await dbQueryStrict<{
             id: string;
-            market: 'SET' | 'US' | 'CRYPTO';
+            market: 'SET' | 'US' | 'CRYPTO' | 'GOLD';
             currency: 'THB' | 'USD';
             variant: 'A' | 'B' | 'C' | 'D';
             label: string;
@@ -87,7 +90,7 @@ export async function GET() {
              blocked_blackout, short_study_count
       FROM backtest_results
       WHERE run_id = $1
-      ORDER BY CASE market WHEN 'SET' THEN 1 WHEN 'US' THEN 2 ELSE 3 END,
+      ORDER BY CASE market WHEN 'SET' THEN 1 WHEN 'US' THEN 2 WHEN 'CRYPTO' THEN 3 ELSE 4 END,
                variant ASC
       `,
             [runId],
@@ -111,6 +114,8 @@ export async function GET() {
                 slippageBpsSet: r.slippage_bps_set ?? null,
                 slippageBpsUs: r.slippage_bps_us ?? null,
                 slippageBpsCrypto: r.slippage_bps_crypto ?? null,
+                goldCommissionPct: toNullableNum(r.gold_commission_pct),
+                slippageBpsGold: r.slippage_bps_gold ?? null,
             },
             results: rowsRes.rows.map((x) => ({
                 id: String(x.id),

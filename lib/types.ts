@@ -1,5 +1,5 @@
-export type MarketCode = 'SET' | 'US' | 'CRYPTO';
-export type WatchlistMarket = 'SET' | 'US' | 'CRYPTO' | 'INDEX';
+export type MarketCode = 'SET' | 'US' | 'CRYPTO' | 'GOLD';
+export type WatchlistMarket = 'SET' | 'US' | 'CRYPTO' | 'GOLD' | 'INDEX';
 
 export type CDCZone =
   | 'GREEN'
@@ -71,6 +71,10 @@ export interface UserSettings {
   slippageBpsSet?: number;
   slippageBpsUs?: number;
   slippageBpsCrypto?: number;
+  // Phase 4.3 Additions (Gold Spot / Cash Long-Only)
+  goldCapitalUsd?: number;
+  goldCommissionPct?: number;
+  slippageBpsGold?: number;
 }
 
 export interface CorporateActionItem {

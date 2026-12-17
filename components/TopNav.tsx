@@ -73,7 +73,7 @@ export function TopNav() {
               </span>
             </div>
             <p className="hidden lg:block type-label-md text-[var(--color-muted)]">
-              SET · US · CRYPTO ActionZone · Wilder&apos;s RSI
+              SET · US · CRYPTO · GOLD ActionZone · Wilder&apos;s RSI
             </p>
           </div>
         </Link>

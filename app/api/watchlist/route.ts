@@ -4,6 +4,7 @@ import {
   addWatchlistSymbol,
   getWatchlistStates,
   removeWatchlistSymbol,
+  updateWatchlistSymbol,
 } from '@/lib/data-service';
 import type { MarketCode } from '@/lib/types';
 
@@ -65,6 +66,48 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to add symbol' },
+      { status: 400 },
+    );
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const body = (await request.json()) as {
+      symbol?: string;
+      name?: string;
+      thaiName?: string;
+      sector?: string;
+    };
+
+    const symbol = (body.symbol ?? '').trim().toUpperCase();
+    if (!symbol) {
+      return NextResponse.json({ error: 'กรุณาระบุชื่อย่อสินทรัพย์ (Symbol)' }, { status: 400 });
+    }
+
+    const result = await updateWatchlistSymbol({
+      symbol,
+      name: body.name ?? '',
+      thaiName: body.thaiName ?? '',
+      sector: body.sector ?? '',
+    });
+
+    if (!result.updated) {
+      return NextResponse.json(
+        { error: `ไม่พบสินทรัพย์ ${symbol} ใน Watchlist` },
+        { status: 404 },
+      );
+    }
+
+    const updated = await getWatchlistStates();
+    revalidatePath('/watchlist');
+    revalidatePath('/');
+    revalidatePath(`/stock/${encodeURIComponent(result.symbol)}`);
+    revalidatePath('/briefing');
+    return NextResponse.json({ ...result, items: updated.items });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Failed to update symbol' },
       { status: 400 },
     );
   }

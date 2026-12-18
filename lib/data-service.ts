@@ -905,6 +905,56 @@ export async function addWatchlistSymbol(input: {
   return { source: 'postgres', symbol: clean };
 }
 
+export async function updateWatchlistSymbol(input: {
+  symbol: string;
+  name: string;
+  thaiName: string;
+  sector: string;
+}): Promise<{
+  source: 'postgres' | 'fallback';
+  updated: boolean;
+  symbol: string;
+}> {
+  const clean = input.symbol.trim().toUpperCase();
+  if (!clean) throw new Error('Invalid stock symbol');
+
+  const name = input.name.trim() || clean;
+  const thaiName = input.thaiName.trim() || name;
+  const sector = input.sector.trim() || 'General';
+
+  if (!hasDatabaseUrl()) {
+    const bundles = computeFallbackBundles();
+    const existing = bundles.find((b) => b.state.symbol === clean);
+    if (!existing || existing.state.market === 'INDEX') {
+      return { source: 'fallback', updated: false, symbol: clean };
+    }
+    addFallbackSymbol({
+      symbol: clean,
+      market: existing.state.market as MarketCode,
+      name,
+      thaiName,
+      sector,
+    });
+    return { source: 'fallback', updated: true, symbol: clean };
+  }
+
+  const res = await dbQueryStrict(
+    `
+    UPDATE watchlist_symbols
+    SET name = $2,
+        thai_name = $3,
+        sector = $4
+    WHERE symbol = $1
+    `,
+    [clean, name, thaiName, sector],
+  );
+  return {
+    source: 'postgres',
+    updated: (res.rowCount ?? 0) > 0,
+    symbol: clean,
+  };
+}
+
 export async function removeWatchlistSymbol(symbol: string): Promise<{
   source: 'postgres' | 'fallback';
   removed: boolean;

@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowDownUp, Download, FileSpreadsheet, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowDownUp, Download, FileSpreadsheet, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { downloadCsv, downloadXlsx, todayStamp, type ExportCell } from '@/lib/export-utils';
 import {
   CorporateActionBadge,
@@ -118,6 +118,63 @@ export function WatchlistClient({
   const router = useRouter();
   const [deletingSymbol, setDeletingSymbol] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  // Edit Symbol Modal state
+  const [editingItem, setEditingItem] = useState<WatchlistItemState | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editThaiName, setEditThaiName] = useState('');
+  const [editSector, setEditSector] = useState('');
+  const [editSubmitting, setEditSubmitting] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  const existingSectors = useMemo(() => {
+    return Array.from(
+      new Set(
+        items
+          .map((s) => (s.sector || '').trim())
+          .filter((sec) => sec.length > 0),
+      ),
+    ).sort((a, b) => a.localeCompare(b));
+  }, [items]);
+
+  const openEditModal = (item: WatchlistItemState) => {
+    setEditingItem(item);
+    setEditName(item.name || item.symbol);
+    setEditThaiName(item.thaiName || item.name || item.symbol);
+    setEditSector(item.sector || '');
+    setEditError(null);
+  };
+
+  const handleEditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingItem) return;
+    setEditSubmitting(true);
+    setEditError(null);
+    try {
+      const res = await fetch('/api/watchlist', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: editingItem.symbol,
+          name: editName.trim(),
+          thaiName: editThaiName.trim(),
+          sector: editSector.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setEditError(json.error || `ไม่สามารถอัปเดต ${editingItem.symbol} ได้`);
+      } else {
+        if (Array.isArray(json.items)) setItems(json.items);
+        router.refresh();
+        setEditingItem(null);
+      }
+    } catch {
+      setEditError('เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์');
+    } finally {
+      setEditSubmitting(false);
+    }
+  };
 
   const handleDelete = async (symbol: string) => {
     const confirmed = window.confirm(
@@ -742,6 +799,15 @@ export function WatchlistClient({
                           </Link>
                           <button
                             type="button"
+                            onClick={() => openEditModal(s)}
+                            title={`แก้ไขรายละเอียด ${s.symbol}`}
+                            aria-label={`แก้ไขรายละเอียด ${s.symbol}`}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-muted)] hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] cursor-pointer ui-transition"
+                          >
+                            <Pencil className="h-4 w-4" strokeWidth={1.5} />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => handleDelete(s.symbol)}
                             disabled={deletingSymbol === s.symbol}
                             title={`ลบ ${s.symbol} ออกจาก Watchlist`}
@@ -760,6 +826,132 @@ export function WatchlistClient({
           </table>
         </div>
       </div>
+
+      {/* Edit Symbol Details Flat Modal (28px radius, 1px hairline, NO shadow/glassmorphism) */}
+      {editingItem && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-watchlist-title"
+        >
+          <div className="w-full max-w-md rounded-[28px] border border-[var(--color-hairline)] bg-[var(--color-surface)] p-6 space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--color-hairline)]">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 id="edit-watchlist-title" className="type-headline-md text-[var(--color-ink)]">
+                    แก้ไขรายละเอียด {editingItem.symbol}
+                  </h2>
+                  <MarketTag market={editingItem.market} />
+                </div>
+                <p className="type-body-sm text-[var(--color-muted)] mt-0.5">
+                  อัปเดตชื่อและกลุ่มใน <code className="type-mono-sm">watchlist_symbols</code> (ซิงก์ Sector Heatmap อัตโนมัติ)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingItem(null)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--color-surface-subtle)] text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer ui-transition"
+                aria-label="ปิดหน้าต่าง"
+              >
+                <X className="h-4 w-4" strokeWidth={1.5} />
+              </button>
+            </div>
+
+            <form onSubmit={handleEditSubmit} className="space-y-4">
+              <div>
+                <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
+                  ชื่อภาษาอังกฤษ (English Name)
+                </label>
+                <input
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="เช่น Advanced Info Service, NVIDIA Corp."
+                  className="cobalt-input h-11 w-full px-4 type-body-md"
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
+                  ชื่อภาษาไทย / ชื่อแสดงผล (Thai Name)
+                </label>
+                <input
+                  type="text"
+                  value={editThaiName}
+                  onChange={(e) => setEditThaiName(e.target.value)}
+                  placeholder="เช่น แอดวานซ์ อินโฟร์ เซอร์วิส, ทองคำโลก (COMEX Gold)"
+                  className="cobalt-input h-11 w-full px-4 type-body-md"
+                />
+              </div>
+
+              <div>
+                <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
+                  กลุ่มอุตสาหกรรม / หมวดหมู่ (Sector)
+                </label>
+                <input
+                  type="text"
+                  list="watchlist-sector-options"
+                  value={editSector}
+                  onChange={(e) => setEditSector(e.target.value)}
+                  placeholder="เลือกจากกลุ่มเดิม หรือพิมพ์ชื่อกลุ่มใหม่..."
+                  className="cobalt-input h-11 w-full px-4 type-body-md"
+                />
+                <datalist id="watchlist-sector-options">
+                  {existingSectors.map((sec) => (
+                    <option key={sec} value={sec} />
+                  ))}
+                </datalist>
+
+                {existingSectors.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                    {existingSectors.map((sec) => {
+                      const selected = editSector.trim().toLowerCase() === sec.toLowerCase();
+                      return (
+                        <button
+                          key={sec}
+                          type="button"
+                          onClick={() => setEditSector(sec)}
+                          className={`rounded-full px-2.5 py-1 type-label-md cursor-pointer ui-transition ${selected
+                            ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                            : 'bg-[var(--color-surface-subtle)] text-[var(--color-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]'
+                            }`}
+                        >
+                          {sec}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {editError && (
+                <div className="rounded-[16px] bg-[var(--zone-red-tint)] px-4 py-2.5 type-body-sm text-[var(--zone-red-on-tint)]">
+                  {editError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingItem(null)}
+                  className="inline-flex h-10 items-center rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] px-5 type-label-lg text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)] cursor-pointer ui-transition"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  disabled={editSubmitting}
+                  className="inline-flex h-10 items-center rounded-full bg-[var(--color-primary)] px-5 type-label-lg text-[var(--color-on-primary)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50 cursor-pointer ui-transition"
+                >
+                  {editSubmitting ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Add Symbol Flat Modal (28px radius, 1px hairline, NO shadow/glassmorphism) */}
       {modalOpen && (

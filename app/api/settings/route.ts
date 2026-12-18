@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSettings, saveSettings } from '@/lib/data-service';
-import type { UserSettings } from '@/lib/types';
+import type { GateMode, UserSettings } from '@/lib/types';
+
+function parseGateMode(val: unknown): GateMode | undefined {
+  if (typeof val !== 'string') return undefined;
+  const up = val.trim().toUpperCase();
+  if (up === 'A' || up === 'B' || up === 'C' || up === 'D') return up;
+  return undefined;
+}
 
 export const dynamic = 'force-dynamic';
 
@@ -99,6 +106,14 @@ export async function PUT(request: NextRequest) {
     if (typeof body.slippageBpsGold === 'number') {
       sanitized.slippageBpsGold = Math.max(0, Math.round(body.slippageBpsGold));
     }
+    const setGateMode = parseGateMode(body.setGateMode);
+    if (setGateMode) sanitized.setGateMode = setGateMode;
+    const usGateMode = parseGateMode(body.usGateMode);
+    if (usGateMode) sanitized.usGateMode = usGateMode;
+    const cryptoGateMode = parseGateMode(body.cryptoGateMode);
+    if (cryptoGateMode) sanitized.cryptoGateMode = cryptoGateMode;
+    const goldGateMode = parseGateMode(body.goldGateMode);
+    if (goldGateMode) sanitized.goldGateMode = goldGateMode;
 
     const result = await saveSettings(sanitized);
     return NextResponse.json(result);

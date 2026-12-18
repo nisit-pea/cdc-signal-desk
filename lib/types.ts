@@ -11,6 +11,7 @@ export type CDCZone =
 
 export type RegimeState = 'BULLISH' | 'BEARISH';
 export type BuyTriggerMode = 'CONSERVATIVE' | 'AGGRESSIVE';
+export type GateMode = 'A' | 'B' | 'C' | 'D';
 
 // Phase 1 Types
 export type RegimeLabel = 'TREND' | 'CHOP' | 'NEUTRAL';
@@ -75,6 +76,11 @@ export interface UserSettings {
   goldCapitalUsd?: number;
   goldCommissionPct?: number;
   slippageBpsGold?: number;
+  // Phase 4.4 Additions (Per-Market Entry Gate Policy)
+  setGateMode?: GateMode;
+  usGateMode?: GateMode;
+  cryptoGateMode?: GateMode;
+  goldGateMode?: GateMode;
 }
 
 export interface CorporateActionItem {

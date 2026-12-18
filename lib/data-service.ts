@@ -24,6 +24,7 @@ import type {
   CorporateActionItem,
   CorporateActionSource,
   DashboardPayload,
+  GateMode,
   GateStatus,
   MarketCode,
   MarketIndexSummary,
@@ -49,6 +50,12 @@ function toNullableNumber(val: unknown): number | null {
   if (val === null || val === undefined || val === '') return null;
   const n = Number(val);
   return Number.isFinite(n) ? n : null;
+}
+
+function toGateMode(val: unknown, fallback: GateMode): GateMode {
+  const s = typeof val === 'string' ? val.trim().toUpperCase() : '';
+  if (s === 'A' || s === 'B' || s === 'C' || s === 'D') return s;
+  return fallback;
 }
 
 export async function getSettings(): Promise<{
@@ -87,6 +94,10 @@ export async function getSettings(): Promise<{
     gold_capital_usd?: string | null;
     gold_commission_pct?: string | null;
     slippage_bps_gold?: number | null;
+    set_gate_mode?: string | null;
+    us_gate_mode?: string | null;
+    crypto_gate_mode?: string | null;
+    gold_gate_mode?: string | null;
   }>('SELECT * FROM user_settings WHERE id = 1 LIMIT 1');
 
   if (res.rows.length > 0) {
@@ -121,6 +132,10 @@ export async function getSettings(): Promise<{
         goldCapitalUsd: Number(r.gold_capital_usd ?? 10000),
         goldCommissionPct: Number(r.gold_commission_pct ?? 0.1),
         slippageBpsGold: Number(r.slippage_bps_gold ?? 5),
+        setGateMode: toGateMode(r.set_gate_mode, 'B'),
+        usGateMode: toGateMode(r.us_gate_mode, 'C'),
+        cryptoGateMode: toGateMode(r.crypto_gate_mode, 'A'),
+        goldGateMode: toGateMode(r.gold_gate_mode, 'B'),
       },
     };
   }
@@ -142,6 +157,10 @@ export async function getSettings(): Promise<{
       goldCapitalUsd: 10000,
       goldCommissionPct: 0.1,
       slippageBpsGold: 5,
+      setGateMode: 'B',
+      usGateMode: 'C',
+      cryptoGateMode: 'A',
+      goldGateMode: 'B',
     },
   };
 }
@@ -172,10 +191,11 @@ export async function saveSettings(
       round_set_lot, crypto_capital_usd, crypto_commission_pct,
       set_dividend_wht_pct, us_dividend_wht_pct,
       slippage_bps_set, slippage_bps_us, slippage_bps_crypto,
-      gold_capital_usd, gold_commission_pct, slippage_bps_gold, updated_at
+      gold_capital_usd, gold_commission_pct, slippage_bps_gold,
+      set_gate_mode, us_gate_mode, crypto_gate_mode, gold_gate_mode, updated_at
     ) VALUES (
       1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, NOW()
+      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, NOW()
     )
     ON CONFLICT (id) DO UPDATE SET
       buy_trigger_mode = EXCLUDED.buy_trigger_mode,
@@ -204,6 +224,10 @@ export async function saveSettings(
       gold_capital_usd = EXCLUDED.gold_capital_usd,
       gold_commission_pct = EXCLUDED.gold_commission_pct,
       slippage_bps_gold = EXCLUDED.slippage_bps_gold,
+      set_gate_mode = EXCLUDED.set_gate_mode,
+      us_gate_mode = EXCLUDED.us_gate_mode,
+      crypto_gate_mode = EXCLUDED.crypto_gate_mode,
+      gold_gate_mode = EXCLUDED.gold_gate_mode,
       updated_at = NOW()
     `,
     [
@@ -233,6 +257,10 @@ export async function saveSettings(
       next.goldCapitalUsd ?? 10000,
       next.goldCommissionPct ?? 0.1,
       next.slippageBpsGold ?? 5,
+      toGateMode(next.setGateMode, 'B'),
+      toGateMode(next.usGateMode, 'C'),
+      toGateMode(next.cryptoGateMode, 'A'),
+      toGateMode(next.goldGateMode, 'B'),
     ],
   );
 

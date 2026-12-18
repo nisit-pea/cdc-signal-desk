@@ -60,6 +60,7 @@ from .state_machine import (
 )
 
 MarketFilter = Literal["ALL", "SET", "US", "CRYPTO", "GOLD"]
+GateMode = Literal["A", "B", "C", "D"]
 SignalDirection = Literal["LONG", "SHORT", "NEUTRAL"]
 GateStatus = Literal[
     "PASS",
@@ -141,6 +142,10 @@ class PipelineSettings:
     slippage_bps_crypto: int = 10
     slippage_bps_gold: int = 5
     round_set_lot: bool = True
+    set_gate_mode: GateMode = "B"
+    us_gate_mode: GateMode = "C"
+    crypto_gate_mode: GateMode = "A"
+    gold_gate_mode: GateMode = "B"
 
     def capital_for_market(self, market: MarketCode) -> float:
         if market == "SET":
@@ -168,6 +173,17 @@ class PipelineSettings:
         if market == "GOLD":
             return self.slippage_bps_gold
         return self.slippage_bps_us
+
+    def gate_mode_for_market(self, market: MarketCode) -> GateMode:
+        if market == "SET":
+            return self.set_gate_mode
+        if market == "US":
+            return self.us_gate_mode
+        if market == "CRYPTO":
+            return self.crypto_gate_mode
+        if market == "GOLD":
+            return self.gold_gate_mode
+        return "D"
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,31 +343,51 @@ def should_drop_unclosed_bar(
     return trade_date_iso > today_iso
 
 
+def _normalize_gate_mode(raw: Any, default: GateMode = "D") -> GateMode:
+    val = str(raw or "").strip().upper()
+    if val in ("A", "B", "C", "D"):
+        return val  # type: ignore[return-value]
+    return default
+
+
 def evaluate_long_gate_status(
     trade_date: str,
     market: MarketCode,
     regime_pt: Optional[RegimePoint],
     stage_pt: Optional[WeeklyStagePoint],
     corporate_actions: Sequence[CorporateActionEvent],
+    gate_mode: GateMode = "D",
 ) -> GateStatus:
-    """Evaluate combined Phase 1 long-entry gate status (matches DB CHECK values)."""
-    if (
+    """Evaluate combined Phase 1 long-entry gate status under Per-Market Gate Policy (A/B/C/D).
+
+    - A (CDC Baseline):  Skip Weekly Stage veto & Regime CHOP gate (Blackout still applies to SET/US)
+    - B (+Weekly Stage): Enforce Weekly Stage veto & sizing; skip Regime CHOP gate
+    - C (+Regime Gate):  Enforce Regime CHOP gate; skip Weekly Stage veto
+    - D (+Stage +Regime): Enforce both Weekly Stage and Regime Gate (default for backward compat)
+    """
+    mode = _normalize_gate_mode(gate_mode, "D")
+    use_stage = mode in ("B", "D")
+    use_regime = mode in ("C", "D")
+
+    if use_stage and (
         stage_pt is None
         or stage_pt.weekly_stage is None
         or stage_pt.stage_size_mult_long is None
-        or regime_pt is None
-        or regime_pt.regime_label is None
     ):
+        return "INSUFFICIENT_HISTORY"
+
+    if use_regime and (regime_pt is None or regime_pt.regime_label is None):
         return "INSUFFICIENT_HISTORY"
 
     blackout = evaluate_entry_blackout(trade_date, corporate_actions, market)
     if blackout is not None:
         return blackout
 
-    if stage_pt.stage_size_mult_long <= 0.0:
-        return "STAGE_VETO"
+    if use_stage and stage_pt is not None and stage_pt.stage_size_mult_long is not None:
+        if stage_pt.stage_size_mult_long <= 0.0:
+            return "STAGE_VETO"
 
-    if regime_pt.regime_label == "CHOP":
+    if use_regime and regime_pt is not None and regime_pt.regime_label == "CHOP":
         return "CHOP_GATED"
 
     return "PASS"
@@ -389,6 +425,7 @@ def build_signal_log_rows(
     corporate_actions: Sequence[CorporateActionEvent],
     *,
     tail_limit: int = 100,
+    gate_mode: GateMode = "D",
 ) -> list[EnrichedSignalLogRow]:
     """Build enriched `signals_log` rows plus companion `FIRST_RED_SHORT_STUDY` records."""
     if not snapshot.signals_log:
@@ -403,16 +440,19 @@ def build_signal_log_rows(
     atr_digits = 8 if market == "CRYPTO" else 6
 
     dedup: dict[tuple[str, str], EnrichedSignalLogRow] = {}
+    mode = _normalize_gate_mode(gate_mode, "D")
+    use_stage = mode in ("B", "D")
+
     for sig in snapshot.signals_log[-tail_limit:]:
         r_pt = regime_by_date.get(sig.trade_date)
         s_pt = stage_by_date.get(sig.trade_date)
         gate = evaluate_long_gate_status(
-            sig.trade_date, market, r_pt, s_pt, actions_for_gate
+            sig.trade_date, market, r_pt, s_pt, actions_for_gate, gate_mode=mode
         )
 
         w_stage = s_pt.weekly_stage if s_pt else None
         w_sub = s_pt.weekly_substage if s_pt else None
-        long_mult = s_pt.stage_size_mult_long if s_pt else None
+        long_mult = (s_pt.stage_size_mult_long if s_pt else None) if use_stage else 1.0
         short_mult = s_pt.stage_size_mult_short_study if s_pt else None
         r_label = r_pt.regime_label if r_pt else None
         chop_val = r_pt.chop14 if r_pt else None
@@ -965,6 +1005,7 @@ def evaluate_symbol_phase1(
     stage_config: Optional[WeeklyStageConfig] = None,
     benchmark_bars: Optional[Sequence[OHLCVBar]] = None,
     benchmark_symbol: Optional[str] = None,
+    gate_mode: GateMode = "D",
 ) -> tuple[
     PipelineSignalRecord,
     RoleMachineSnapshot,
@@ -1063,7 +1104,7 @@ def evaluate_symbol_phase1(
 
     change_pct = ((latest.close - prev.close) / prev.close * 100.0) if prev.close > 0 else 0.0
     gate = evaluate_long_gate_status(
-        latest.time, item.market, latest_regime, latest_stage, active_actions
+        latest.time, item.market, latest_regime, latest_stage, active_actions, gate_mode=gate_mode
     )
     mrs_val: Optional[float] = None
     mrs_bench: Optional[str] = None
@@ -1237,7 +1278,8 @@ def load_pg_pipeline_settings(cur: Any) -> PipelineSettings:
                set_dividend_wht_pct, us_dividend_wht_pct,
                slippage_bps_set, slippage_bps_us, slippage_bps_crypto,
                round_set_lot,
-               gold_capital_usd, gold_commission_pct, slippage_bps_gold
+               gold_capital_usd, gold_commission_pct, slippage_bps_gold,
+               set_gate_mode, us_gate_mode, crypto_gate_mode, gold_gate_mode
         FROM user_settings
         WHERE id = 1
         """
@@ -1290,6 +1332,10 @@ def load_pg_pipeline_settings(cur: Any) -> PipelineSettings:
         gold_capital_usd=float(row[23]) if row[23] is not None else 10_000.0,
         gold_commission_pct=float(row[24]) if row[24] is not None else 0.10,
         slippage_bps_gold=int(row[25]) if row[25] is not None else 5,
+        set_gate_mode=_normalize_gate_mode(row[26], "B"),
+        us_gate_mode=_normalize_gate_mode(row[27], "C"),
+        crypto_gate_mode=_normalize_gate_mode(row[28], "A"),
+        gold_gate_mode=_normalize_gate_mode(row[29], "B"),
     )
 
 
@@ -2107,6 +2153,7 @@ def run_pipeline(
                             )
                         bench_sym, bench_bars = benchmark_cache[item.market]
 
+                        mkt_gate_mode = settings.gate_mode_for_market(item.market)
                         rec, snapshot, divs, regime_series, stage_series = evaluate_symbol_phase1(
                             item,
                             bars,
@@ -2122,6 +2169,7 @@ def run_pipeline(
                             role_config=settings.role_config,
                             benchmark_bars=bench_bars,
                             benchmark_symbol=bench_sym,
+                            gate_mode=mkt_gate_mode,
                         )
                         sig_rows = build_signal_log_rows(
                             item.symbol,
@@ -2132,6 +2180,7 @@ def run_pipeline(
                             stage_series,
                             merged_actions,
                             tail_limit=signals_tail_limit,
+                            gate_mode=mkt_gate_mode,
                         )
                         if not used_db_history:
                             upsert_pg_daily_ohlcv(cur, item.symbol, bars, max_bars=preheat_bars)
@@ -2145,7 +2194,7 @@ def run_pipeline(
                         print(
                             f"  [OK] {item.symbol} ({len(bars)} bars): "
                             f"{rec.cdc_zone} | {rec.active_signal} | "
-                            f"S{stage_txt} | {rec.regime_label or 'N/A'} | {rec.gate_status}"
+                            f"S{stage_txt} | {rec.regime_label or 'N/A'} | {rec.gate_status} (Mode {mkt_gate_mode})"
                         )
                     except Exception as exc:
                         conn.rollback()
@@ -2207,6 +2256,7 @@ def run_pipeline(
                     round_set_lot=settings.round_set_lot,
                     div_config=settings.div_config,
                     role_config=settings.role_config,
+                    gate_mode=settings.gate_mode_for_market(item.market),
                 )
                 records.append(rec)
                 divergences_by_symbol[item.symbol] = divs

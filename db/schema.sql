@@ -41,7 +41,16 @@ CREATE TABLE IF NOT EXISTS user_settings (
                                     CHECK (gold_capital_usd >= 0),
     gold_commission_pct         NUMERIC(6, 4) NOT NULL DEFAULT 0.1000
                                     CHECK (gold_commission_pct >= 0),
-    slippage_bps_gold           INTEGER NOT NULL DEFAULT 5 CHECK (slippage_bps_gold >= 0)
+    slippage_bps_gold           INTEGER NOT NULL DEFAULT 5 CHECK (slippage_bps_gold >= 0),
+    -- Phase 4.4 Additions (Per-Market Entry Gate Policy: A / B / C / D)
+    set_gate_mode               TEXT NOT NULL DEFAULT 'B'
+                                    CHECK (set_gate_mode IN ('A', 'B', 'C', 'D')),
+    us_gate_mode                TEXT NOT NULL DEFAULT 'C'
+                                    CHECK (us_gate_mode IN ('A', 'B', 'C', 'D')),
+    crypto_gate_mode            TEXT NOT NULL DEFAULT 'A'
+                                    CHECK (crypto_gate_mode IN ('A', 'B', 'C', 'D')),
+    gold_gate_mode              TEXT NOT NULL DEFAULT 'B'
+                                    CHECK (gold_gate_mode IN ('A', 'B', 'C', 'D'))
 );
 
 INSERT INTO user_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;

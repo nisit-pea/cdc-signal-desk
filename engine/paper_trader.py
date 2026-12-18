@@ -38,6 +38,10 @@ class PaperSettings:
     slippage_bps_us: int = 5
     slippage_bps_crypto: int = 10
     slippage_bps_gold: int = 5
+    set_gate_mode: str = "B"
+    us_gate_mode: str = "C"
+    crypto_gate_mode: str = "A"
+    gold_gate_mode: str = "B"
 
     def commission_pct_for(self, market: str) -> float:
         m = market.upper()
@@ -58,6 +62,25 @@ class PaperSettings:
         if m == "GOLD":
             return self.slippage_bps_gold
         return self.slippage_bps_us
+
+    def gate_mode_for(self, market: str) -> str:
+        m = market.upper()
+        if m == "SET":
+            raw = self.set_gate_mode
+        elif m == "US":
+            raw = self.us_gate_mode
+        elif m == "CRYPTO":
+            raw = self.crypto_gate_mode
+        elif m == "GOLD":
+            raw = self.gold_gate_mode
+        else:
+            raw = "D"
+        val = str(raw or "D").strip().upper()
+        return val if val in ("A", "B", "C", "D") else "D"
+
+    def uses_stage_sizing(self, market: str) -> bool:
+        """Return True when Weekly Stage sizing multiplier applies (Modes B and D)."""
+        return self.gate_mode_for(market) in ("B", "D")
 
 
 def apply_slippage(raw_price: float, side: str, slippage_bps: int) -> float:
@@ -195,7 +218,8 @@ def _load_settings(cur: Any) -> PaperSettings:
                corp_action_guard_enabled, atr_stop_multiplier, atr_caution_multiplier,
                set_commission_pct, us_commission_pct, crypto_commission_pct,
                slippage_bps_set, slippage_bps_us, slippage_bps_crypto,
-               gold_commission_pct, slippage_bps_gold
+               gold_commission_pct, slippage_bps_gold,
+               set_gate_mode, us_gate_mode, crypto_gate_mode, gold_gate_mode
         FROM user_settings
         WHERE id = 1
         LIMIT 1
@@ -219,6 +243,10 @@ def _load_settings(cur: Any) -> PaperSettings:
         slippage_bps_crypto=int(row[11] if row[11] is not None else 10),
         gold_commission_pct=float(row[12] if row[12] is not None else 0.10),
         slippage_bps_gold=int(row[13] if row[13] is not None else 5),
+        set_gate_mode=str(row[14] or "B").strip().upper(),
+        us_gate_mode=str(row[15] or "C").strip().upper(),
+        crypto_gate_mode=str(row[16] or "A").strip().upper(),
+        gold_gate_mode=str(row[17] or "B").strip().upper(),
     )
 
 
@@ -526,11 +554,15 @@ def run_paper_trading_for_market(conn: Any, market: str) -> dict[str, Any]:
             else:
                 stop_loss = max(0.0, raw_close - st["atr14"] * settings.atr_stop_multiplier)
 
-            stage_mult = (
-                float(sig[2])
-                if sig[2] is not None
-                else st["stage_size_mult_long"]
-            )
+            if settings.uses_stage_sizing(mkt):
+                stage_mult = (
+                    float(sig[2])
+                    if sig[2] is not None
+                    else st["stage_size_mult_long"]
+                )
+            else:
+                # Modes A and C disable Weekly Stage veto/sizing -> fixed 1.0x sizing
+                stage_mult = 1.0
             weekly_substage = sig[3] or st["weekly_substage"]
             regime_label = sig[4] or st["regime_label"]
 

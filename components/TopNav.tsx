@@ -57,7 +57,7 @@ export function TopNav() {
 
   return (
     <header className="print:hidden sticky top-0 z-30 w-full bg-[var(--color-surface)] border-b border-[var(--color-hairline)]">
-      <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-3 px-4 md:px-8">
+      <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-2 lg:gap-3 px-4 md:px-6 xl:px-8">
         {/* Brand */}
         <Link href="/" className="flex items-center gap-3 shrink-0">
           <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-primary)] text-[var(--color-on-primary)]">
@@ -72,7 +72,7 @@ export function TopNav() {
                 V3
               </span>
             </div>
-            <p className="hidden lg:block type-label-md text-[var(--color-muted)]">
+            <p className="hidden xl:block type-label-md text-[var(--color-muted)]">
               SET · US · CRYPTO · GOLD ActionZone · Wilder&apos;s RSI
             </p>
           </div>
@@ -90,7 +90,7 @@ export function TopNav() {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 type-label-lg whitespace-nowrap ui-transition ${active
+                className={`inline-flex items-center gap-1.5 xl:gap-2 rounded-full px-2.5 lg:px-3 xl:px-4 py-2 type-label-lg whitespace-nowrap ui-transition ${active
                   ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
                   : 'bg-transparent text-[var(--color-muted)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-ink)]'
                   }`}

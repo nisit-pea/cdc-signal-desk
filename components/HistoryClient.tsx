@@ -815,17 +815,17 @@ export function HistoryClient({
                               : 'bg-[var(--color-surface)] hover:bg-[var(--color-surface-hover)]'
                               }`}
                           >
-                            <td className="py-3.5 px-4">
+                            <td className="py-3.5 px-4 whitespace-nowrap">
                               <div className="flex items-center gap-2">
-                                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--color-surface-subtle)] type-mono-sm text-[var(--color-ink)]">
+                                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--color-surface-subtle)] type-mono-sm text-[var(--color-ink)]">
                                   {r.variant}
                                 </span>
-                                <span className="type-title-md text-[var(--color-ink)]">
+                                <span className="type-title-md text-[var(--color-ink)] whitespace-nowrap">
                                   {r.label}
                                 </span>
                                 {isBest && (
-                                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--zone-green-tint)] px-2.5 py-0.5 type-label-md text-[var(--zone-green-on-tint)]">
-                                    <Trophy className="h-3 w-3" strokeWidth={1.75} />
+                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--zone-green-tint)] px-2.5 py-0.5 type-label-md text-[var(--zone-green-on-tint)] whitespace-nowrap">
+                                    <Trophy className="h-3 w-3 shrink-0" strokeWidth={1.75} />
                                     ดีที่สุด
                                   </span>
                                 )}

@@ -98,6 +98,7 @@ export async function getSettings(): Promise<{
     us_gate_mode?: string | null;
     crypto_gate_mode?: string | null;
     gold_gate_mode?: string | null;
+    max_portfolio_risk_pct?: string | null;
   }>('SELECT * FROM user_settings WHERE id = 1 LIMIT 1');
 
   if (res.rows.length > 0) {
@@ -136,6 +137,7 @@ export async function getSettings(): Promise<{
         usGateMode: toGateMode(r.us_gate_mode, 'C'),
         cryptoGateMode: toGateMode(r.crypto_gate_mode, 'A'),
         goldGateMode: toGateMode(r.gold_gate_mode, 'B'),
+        maxPortfolioRiskPct: Number(r.max_portfolio_risk_pct ?? 6.0),
       },
     };
   }
@@ -161,6 +163,7 @@ export async function getSettings(): Promise<{
       usGateMode: 'C',
       cryptoGateMode: 'A',
       goldGateMode: 'B',
+      maxPortfolioRiskPct: 6.0,
     },
   };
 }
@@ -192,10 +195,11 @@ export async function saveSettings(
       set_dividend_wht_pct, us_dividend_wht_pct,
       slippage_bps_set, slippage_bps_us, slippage_bps_crypto,
       gold_capital_usd, gold_commission_pct, slippage_bps_gold,
-      set_gate_mode, us_gate_mode, crypto_gate_mode, gold_gate_mode, updated_at
+      set_gate_mode, us_gate_mode, crypto_gate_mode, gold_gate_mode,
+      max_portfolio_risk_pct, updated_at
     ) VALUES (
       1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, NOW()
+      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, NOW()
     )
     ON CONFLICT (id) DO UPDATE SET
       buy_trigger_mode = EXCLUDED.buy_trigger_mode,
@@ -228,6 +232,7 @@ export async function saveSettings(
       us_gate_mode = EXCLUDED.us_gate_mode,
       crypto_gate_mode = EXCLUDED.crypto_gate_mode,
       gold_gate_mode = EXCLUDED.gold_gate_mode,
+      max_portfolio_risk_pct = EXCLUDED.max_portfolio_risk_pct,
       updated_at = NOW()
     `,
     [
@@ -261,6 +266,7 @@ export async function saveSettings(
       toGateMode(next.usGateMode, 'C'),
       toGateMode(next.cryptoGateMode, 'A'),
       toGateMode(next.goldGateMode, 'B'),
+      next.maxPortfolioRiskPct ?? 6.0,
     ],
   );
 

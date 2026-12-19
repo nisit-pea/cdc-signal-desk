@@ -131,6 +131,7 @@ class PipelineSettings:
     usd_thb_rate: float = 34.5
     risk_per_trade_pct: float = 1.5
     max_position_pct: float = 20.0
+    max_portfolio_risk_pct: float = 6.0
     set_commission_pct: float = 0.075
     us_commission_pct: float = 0.15
     crypto_commission_pct: float = 0.25
@@ -1279,7 +1280,8 @@ def load_pg_pipeline_settings(cur: Any) -> PipelineSettings:
                slippage_bps_set, slippage_bps_us, slippage_bps_crypto,
                round_set_lot,
                gold_capital_usd, gold_commission_pct, slippage_bps_gold,
-               set_gate_mode, us_gate_mode, crypto_gate_mode, gold_gate_mode
+               set_gate_mode, us_gate_mode, crypto_gate_mode, gold_gate_mode,
+               max_portfolio_risk_pct
         FROM user_settings
         WHERE id = 1
         """
@@ -1336,6 +1338,7 @@ def load_pg_pipeline_settings(cur: Any) -> PipelineSettings:
         us_gate_mode=_normalize_gate_mode(row[27], "C"),
         crypto_gate_mode=_normalize_gate_mode(row[28], "A"),
         gold_gate_mode=_normalize_gate_mode(row[29], "B"),
+        max_portfolio_risk_pct=float(row[30]) if row[30] is not None else 6.0,
     )
 
 

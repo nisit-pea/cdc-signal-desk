@@ -81,6 +81,8 @@ export interface UserSettings {
   usGateMode?: GateMode;
   cryptoGateMode?: GateMode;
   goldGateMode?: GateMode;
+  // Phase 5.2 Additions (Portfolio Heat Cap)
+  maxPortfolioRiskPct?: number;
 }
 
 export interface CorporateActionItem {

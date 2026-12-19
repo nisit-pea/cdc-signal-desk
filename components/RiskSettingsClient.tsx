@@ -28,6 +28,7 @@ export function RiskSettingsClient({
 
   const cryptoCapUsd = form.cryptoCapitalUsd ?? 10_000;
   const goldCapUsd = form.goldCapitalUsd ?? 10_000;
+  const maxPortfolioRiskPct = form.maxPortfolioRiskPct ?? 6.0;
   const totalUsdCapital = form.usCapitalUsd + cryptoCapUsd + goldCapUsd;
   const totalCapitalThb = form.setCapitalThb + totalUsdCapital * form.usdThbRate;
   const maxRiskSetThb = (form.setCapitalThb * form.riskPerTradePct) / 100;
@@ -64,6 +65,7 @@ export function RiskSettingsClient({
       slippageBpsUs: 5,
       slippageBpsCrypto: 10,
       slippageBpsGold: 5,
+      maxPortfolioRiskPct: 6.0,
     });
     setSavedOk(false);
   };
@@ -138,9 +140,9 @@ export function RiskSettingsClient({
           </div>
 
           <div>
-            <p className="type-label-md text-white/75">เพดานถือครองต่อหุ้น</p>
+            <p className="type-label-md text-white/75">เพดาน Heat / ถือครองต่อหุ้น</p>
             <p className="type-display-lg text-white tabular-nums mt-1">
-              {form.maxPositionPct.toFixed(0)}%
+              {maxPortfolioRiskPct.toFixed(1)}% <span className="text-white/70 text-xl">/ {form.maxPositionPct.toFixed(0)}%</span>
             </p>
             <p className="type-mono-sm text-white/75 mt-1">
               ATR Stop {form.atrStopMultiplier}× / Caution {form.atrCautionMultiplier}×
@@ -281,7 +283,7 @@ export function RiskSettingsClient({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
                 Risk / ไม้ (%)
@@ -294,6 +296,26 @@ export function RiskSettingsClient({
                 value={form.riskPerTradePct}
                 onChange={(e) =>
                   update('riskPerTradePct', Math.max(0.25, Math.min(5, Number(e.target.value) || 1)))
+                }
+                className="cobalt-input h-11 w-full px-4 type-mono-md"
+              />
+            </div>
+
+            <div>
+              <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
+                Max Portfolio Heat (%)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={25}
+                step={0.5}
+                value={maxPortfolioRiskPct}
+                onChange={(e) =>
+                  update(
+                    'maxPortfolioRiskPct',
+                    Math.max(1, Math.min(25, Number(e.target.value) || 6.0)),
+                  )
                 }
                 className="cobalt-input h-11 w-full px-4 type-mono-md"
               />
@@ -315,7 +337,12 @@ export function RiskSettingsClient({
                 className="cobalt-input h-11 w-full px-4 type-mono-md"
               />
             </div>
+          </div>
+          <p className="type-body-sm text-[var(--color-muted)] -mt-2">
+            <strong>Max Portfolio Heat:</strong> เพดานความเสี่ยงเปิดรวมต่อกระเป๋า (ค่าแนะนำ 5%–6%) หากใกล้ชนเพดาน ระบบจะลดขนาดไม้ใหม่ให้พอดีกับ Heat คงเหลือ ส่วนไม้ที่ Trailing Stop ยกพ้นทุนแล้วนับความเสี่ยงเป็น 0%
+          </p>
 
+          <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block type-label-md text-[var(--color-muted)] mb-1.5">
                 ATR Stop (×)

@@ -50,7 +50,10 @@ CREATE TABLE IF NOT EXISTS user_settings (
     crypto_gate_mode            TEXT NOT NULL DEFAULT 'A'
                                     CHECK (crypto_gate_mode IN ('A', 'B', 'C', 'D')),
     gold_gate_mode              TEXT NOT NULL DEFAULT 'B'
-                                    CHECK (gold_gate_mode IN ('A', 'B', 'C', 'D'))
+                                    CHECK (gold_gate_mode IN ('A', 'B', 'C', 'D')),
+    -- Phase 5.2 Additions (Portfolio Heat Cap)
+    max_portfolio_risk_pct      NUMERIC(5, 2) NOT NULL DEFAULT 6.00
+                                    CHECK (max_portfolio_risk_pct BETWEEN 1.00 AND 25.00)
 );
 
 INSERT INTO user_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;

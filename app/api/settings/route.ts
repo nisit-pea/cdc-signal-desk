@@ -67,6 +67,9 @@ export async function PUT(request: NextRequest) {
     if (typeof body.maxPositionPct === 'number') {
       sanitized.maxPositionPct = Math.max(5, Math.min(100, body.maxPositionPct));
     }
+    if (typeof body.maxPortfolioRiskPct === 'number' && Number.isFinite(body.maxPortfolioRiskPct)) {
+      sanitized.maxPortfolioRiskPct = Math.max(1, Math.min(25, Number(body.maxPortfolioRiskPct.toFixed(2))));
+    }
     if (typeof body.setCommissionPct === 'number') {
       sanitized.setCommissionPct = Math.max(0, Math.min(2, body.setCommissionPct));
     }

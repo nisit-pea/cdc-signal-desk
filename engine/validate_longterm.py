@@ -1964,7 +1964,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="1D ATR stop multiplier sensitivity grid (e.g. 1.5 2.0 2.5 3.0)",
     )
     parser.add_argument("--fill-mode", choices=("t1_open", "eod_close"), default="t1_open")
-    parser.add_argument("--cash-yield-pct", type=float, default=0.0, help="Annual % yield on idle cash")
+    parser.add_argument("--cash-yield-pct", type=float, default=0.0, help="Annual %% yield on idle cash")
     parser.add_argument("--apply-blackout", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--md-out", default=None, help="Save Markdown report path")

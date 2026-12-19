@@ -27,7 +27,7 @@ import {
   formatSignedPct,
 } from '@/lib/format';
 import type { DashboardPayload, MarketCode, WatchlistMarket } from '@/lib/types';
-import { CDC_ZONE_ORDER, CDC_ZONES, getZoneSolidColor } from '@/lib/zones';
+import { CDC_ZONE_ORDER, CDC_ZONES, GATE_STATUS_META, getZoneSolidColor } from '@/lib/zones';
 
 function formatAssetPrice(value: number, currency: 'THB' | 'USD', market: WatchlistMarket): string {
   if (market !== 'CRYPTO') return formatPrice(value, currency);
@@ -264,8 +264,11 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
           <div className="divide-y divide-[var(--color-hairline)] -mx-6">
             {filteredFeed.map((stock) => {
               const isPos = stock.pctChange >= 0;
+              const gateMeta = stock.gateStatus ? GATE_STATUS_META[stock.gateStatus] : null;
+              const gateAllows = !stock.gateStatus || stock.gateStatus === 'PASS';
               const isBuyAction =
                 !stock.bearDivCaution &&
+                gateAllows &&
                 (stock.activeSignal === 'BUY_SIGNAL' ||
                   stock.activeSignal === 'FIRST_GREEN_BUY' ||
                   stock.activeSignal === 'RE_ENTRY' ||
@@ -294,6 +297,18 @@ export function DashboardClient({ initialData }: { initialData: DashboardPayload
                           stock.activeSignal === 'EXIT_SIGNAL'
                         }
                       />
+                      {gateMeta && stock.gateStatus !== 'PASS' && (
+                        <span
+                          title={gateMeta.labelTh}
+                          className="inline-flex items-center rounded-full px-2.5 py-0.5 type-mono-sm whitespace-nowrap"
+                          style={{
+                            backgroundColor: gateMeta.cssTint,
+                            color: gateMeta.cssOnTint,
+                          }}
+                        >
+                          {gateMeta.label}
+                        </span>
+                      )}
                       {stock.mansfieldRs != null && (
                         <span
                           title={`Mansfield RS (52W) เทียบ ${stock.mansfieldRsBenchmark ?? 'Benchmark'}`}

@@ -760,9 +760,21 @@ export async function getDashboardData(): Promise<DashboardPayload> {
 
   const actionableFeed = [...items].sort((a, b) => priority(a) - priority(b));
 
+  const syncedDates = [
+    ...items.filter((s) => s.lastRawClose > 0).map((s) => s.lastTradeDate),
+    ...(setIndex.lastRawClose > 0 ? [setIndex.lastTradeDate] : []),
+    ...(sp500.lastRawClose > 0 ? [sp500.lastTradeDate] : []),
+  ]
+    .filter((d): d is string => Boolean(d))
+    .sort();
+  const latestUpdated =
+    syncedDates.length > 0
+      ? syncedDates[syncedDates.length - 1]
+      : (items[0]?.lastTradeDate ?? setIndex.lastTradeDate);
+
   return {
     source,
-    lastUpdated: items[0]?.lastTradeDate ?? setIndex.lastTradeDate,
+    lastUpdated: latestUpdated,
     indices: { setIndex, sp500 },
     kpis: {
       buySignalCount,

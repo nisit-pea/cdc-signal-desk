@@ -58,6 +58,22 @@ function toGateMode(val: unknown, fallback: GateMode): GateMode {
   return fallback;
 }
 
+function getMarketRiskPerTradePct(settings: UserSettings, market: MarketCode): number {
+  const base = settings.riskPerTradePct ?? 1.0;
+  if (market === 'SET') return settings.setRiskPerTradePct ?? base;
+  if (market === 'CRYPTO') return settings.cryptoRiskPerTradePct ?? 0.5;
+  if (market === 'GOLD') return settings.goldRiskPerTradePct ?? base;
+  return settings.usRiskPerTradePct ?? base;
+}
+
+function getMarketAtrStopMultiplier(settings: UserSettings, market: MarketCode): number {
+  const base = settings.atrStopMultiplier ?? 2.0;
+  if (market === 'SET') return settings.setAtrStopMultiplier ?? 2.5;
+  if (market === 'US') return settings.usAtrStopMultiplier ?? 2.5;
+  if (market === 'CRYPTO') return settings.cryptoAtrStopMultiplier ?? base;
+  return settings.goldAtrStopMultiplier ?? base;
+}
+
 export async function getSettings(): Promise<{
   source: 'postgres' | 'fallback';
   settings: UserSettings;
@@ -99,6 +115,14 @@ export async function getSettings(): Promise<{
     crypto_gate_mode?: string | null;
     gold_gate_mode?: string | null;
     max_portfolio_risk_pct?: string | null;
+    set_risk_per_trade_pct?: string | null;
+    us_risk_per_trade_pct?: string | null;
+    crypto_risk_per_trade_pct?: string | null;
+    gold_risk_per_trade_pct?: string | null;
+    set_atr_stop_multiplier?: string | null;
+    us_atr_stop_multiplier?: string | null;
+    crypto_atr_stop_multiplier?: string | null;
+    gold_atr_stop_multiplier?: string | null;
   }>('SELECT * FROM user_settings WHERE id = 1 LIMIT 1');
 
   if (res.rows.length > 0) {
@@ -114,23 +138,23 @@ export async function getSettings(): Promise<{
         atrStopMultiplier: Number(r.atr_stop_multiplier ?? 2.0),
         atrCautionMultiplier: Number(r.atr_caution_multiplier ?? 1.5),
         corpActionGuardEnabled: Boolean(r.corp_action_guard_enabled ?? true),
-        setCapitalThb: Number(r.set_capital_thb ?? DEFAULT_USER_SETTINGS.setCapitalThb),
-        usCapitalUsd: Number(r.us_capital_usd ?? 10000),
+        setCapitalThb: Number(r.set_capital_thb ?? 566000),
+        usCapitalUsd: Number(r.us_capital_usd ?? 18350),
         usdThbRate: Number(r.usd_thb_rate ?? DEFAULT_USER_SETTINGS.usdThbRate),
-        riskPerTradePct: Number(r.risk_per_trade_pct ?? DEFAULT_USER_SETTINGS.riskPerTradePct),
+        riskPerTradePct: Number(r.risk_per_trade_pct ?? 1.0),
         maxPositionPct: Number(r.max_position_pct ?? DEFAULT_USER_SETTINGS.maxPositionPct),
         setCommissionPct: Number(r.set_commission_pct ?? 0.075),
         usCommissionPct: Number(r.us_commission_pct ?? 0.15),
         roundSetLot: Boolean(r.round_set_lot ?? true),
         updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
-        cryptoCapitalUsd: Number(r.crypto_capital_usd ?? 10000),
+        cryptoCapitalUsd: Number(r.crypto_capital_usd ?? 4780),
         cryptoCommissionPct: Number(r.crypto_commission_pct ?? 0.25),
         setDividendWhtPct: Number(r.set_dividend_wht_pct ?? 10),
         usDividendWhtPct: Number(r.us_dividend_wht_pct ?? 15),
         slippageBpsSet: Number(r.slippage_bps_set ?? 5),
         slippageBpsUs: Number(r.slippage_bps_us ?? 5),
         slippageBpsCrypto: Number(r.slippage_bps_crypto ?? 10),
-        goldCapitalUsd: Number(r.gold_capital_usd ?? 10000),
+        goldCapitalUsd: Number(r.gold_capital_usd ?? 19460),
         goldCommissionPct: Number(r.gold_commission_pct ?? 0.1),
         slippageBpsGold: Number(r.slippage_bps_gold ?? 5),
         setGateMode: toGateMode(r.set_gate_mode, 'B'),
@@ -138,6 +162,14 @@ export async function getSettings(): Promise<{
         cryptoGateMode: toGateMode(r.crypto_gate_mode, 'A'),
         goldGateMode: toGateMode(r.gold_gate_mode, 'B'),
         maxPortfolioRiskPct: Number(r.max_portfolio_risk_pct ?? 6.0),
+        setRiskPerTradePct: Number(r.set_risk_per_trade_pct ?? r.risk_per_trade_pct ?? 1.0),
+        usRiskPerTradePct: Number(r.us_risk_per_trade_pct ?? r.risk_per_trade_pct ?? 1.0),
+        cryptoRiskPerTradePct: Number(r.crypto_risk_per_trade_pct ?? 0.5),
+        goldRiskPerTradePct: Number(r.gold_risk_per_trade_pct ?? r.risk_per_trade_pct ?? 1.0),
+        setAtrStopMultiplier: Number(r.set_atr_stop_multiplier ?? 2.5),
+        usAtrStopMultiplier: Number(r.us_atr_stop_multiplier ?? 2.5),
+        cryptoAtrStopMultiplier: Number(r.crypto_atr_stop_multiplier ?? r.atr_stop_multiplier ?? 2.0),
+        goldAtrStopMultiplier: Number(r.gold_atr_stop_multiplier ?? r.atr_stop_multiplier ?? 2.0),
       },
     };
   }
@@ -146,17 +178,19 @@ export async function getSettings(): Promise<{
     source: 'postgres',
     settings: {
       ...DEFAULT_USER_SETTINGS,
-      usCapitalUsd: 10000,
+      setCapitalThb: 566000,
+      usCapitalUsd: 18350,
+      riskPerTradePct: 1.0,
       setCommissionPct: 0.075,
       usCommissionPct: 0.15,
-      cryptoCapitalUsd: 10000,
+      cryptoCapitalUsd: 4780,
       cryptoCommissionPct: 0.25,
       setDividendWhtPct: 10,
       usDividendWhtPct: 15,
       slippageBpsSet: 5,
       slippageBpsUs: 5,
       slippageBpsCrypto: 10,
-      goldCapitalUsd: 10000,
+      goldCapitalUsd: 19460,
       goldCommissionPct: 0.1,
       slippageBpsGold: 5,
       setGateMode: 'B',
@@ -164,6 +198,14 @@ export async function getSettings(): Promise<{
       cryptoGateMode: 'A',
       goldGateMode: 'B',
       maxPortfolioRiskPct: 6.0,
+      setRiskPerTradePct: 1.0,
+      usRiskPerTradePct: 1.0,
+      cryptoRiskPerTradePct: 0.5,
+      goldRiskPerTradePct: 1.0,
+      setAtrStopMultiplier: 2.5,
+      usAtrStopMultiplier: 2.5,
+      cryptoAtrStopMultiplier: 2.0,
+      goldAtrStopMultiplier: 2.0,
     },
   };
 }
@@ -173,10 +215,17 @@ export async function saveSettings(
 ): Promise<{ source: 'postgres' | 'fallback'; settings: UserSettings }> {
   const { settings: current } = await getSettings();
   const next: UserSettings = { ...current, ...partial };
-  if (next.atrCautionMultiplier >= next.atrStopMultiplier) {
+  const minStopMult = Math.min(
+    next.atrStopMultiplier,
+    next.setAtrStopMultiplier ?? 2.5,
+    next.usAtrStopMultiplier ?? 2.5,
+    next.cryptoAtrStopMultiplier ?? next.atrStopMultiplier,
+    next.goldAtrStopMultiplier ?? next.atrStopMultiplier,
+  );
+  if (next.atrCautionMultiplier >= minStopMult) {
     next.atrCautionMultiplier = Math.max(
       0.5,
-      Number((next.atrStopMultiplier * 0.65).toFixed(2)),
+      Number((minStopMult * 0.65).toFixed(2)),
     );
   }
 
@@ -196,10 +245,14 @@ export async function saveSettings(
       slippage_bps_set, slippage_bps_us, slippage_bps_crypto,
       gold_capital_usd, gold_commission_pct, slippage_bps_gold,
       set_gate_mode, us_gate_mode, crypto_gate_mode, gold_gate_mode,
-      max_portfolio_risk_pct, updated_at
+      max_portfolio_risk_pct,
+      set_risk_per_trade_pct, us_risk_per_trade_pct, crypto_risk_per_trade_pct, gold_risk_per_trade_pct,
+      set_atr_stop_multiplier, us_atr_stop_multiplier, crypto_atr_stop_multiplier, gold_atr_stop_multiplier,
+      updated_at
     ) VALUES (
       1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, NOW()
+      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31,
+      $32, $33, $34, $35, $36, $37, $38, $39, NOW()
     )
     ON CONFLICT (id) DO UPDATE SET
       buy_trigger_mode = EXCLUDED.buy_trigger_mode,
@@ -233,6 +286,14 @@ export async function saveSettings(
       crypto_gate_mode = EXCLUDED.crypto_gate_mode,
       gold_gate_mode = EXCLUDED.gold_gate_mode,
       max_portfolio_risk_pct = EXCLUDED.max_portfolio_risk_pct,
+      set_risk_per_trade_pct = EXCLUDED.set_risk_per_trade_pct,
+      us_risk_per_trade_pct = EXCLUDED.us_risk_per_trade_pct,
+      crypto_risk_per_trade_pct = EXCLUDED.crypto_risk_per_trade_pct,
+      gold_risk_per_trade_pct = EXCLUDED.gold_risk_per_trade_pct,
+      set_atr_stop_multiplier = EXCLUDED.set_atr_stop_multiplier,
+      us_atr_stop_multiplier = EXCLUDED.us_atr_stop_multiplier,
+      crypto_atr_stop_multiplier = EXCLUDED.crypto_atr_stop_multiplier,
+      gold_atr_stop_multiplier = EXCLUDED.gold_atr_stop_multiplier,
       updated_at = NOW()
     `,
     [
@@ -252,14 +313,14 @@ export async function saveSettings(
       next.setCommissionPct,
       next.usCommissionPct,
       next.roundSetLot,
-      next.cryptoCapitalUsd ?? 10000,
+      next.cryptoCapitalUsd ?? 4780,
       next.cryptoCommissionPct ?? 0.25,
       next.setDividendWhtPct ?? 10,
       next.usDividendWhtPct ?? 15,
       next.slippageBpsSet ?? 5,
       next.slippageBpsUs ?? 5,
       next.slippageBpsCrypto ?? 10,
-      next.goldCapitalUsd ?? 10000,
+      next.goldCapitalUsd ?? 19460,
       next.goldCommissionPct ?? 0.1,
       next.slippageBpsGold ?? 5,
       toGateMode(next.setGateMode, 'B'),
@@ -267,6 +328,14 @@ export async function saveSettings(
       toGateMode(next.cryptoGateMode, 'A'),
       toGateMode(next.goldGateMode, 'B'),
       next.maxPortfolioRiskPct ?? 6.0,
+      next.setRiskPerTradePct ?? next.riskPerTradePct ?? 1.0,
+      next.usRiskPerTradePct ?? next.riskPerTradePct ?? 1.0,
+      next.cryptoRiskPerTradePct ?? 0.5,
+      next.goldRiskPerTradePct ?? next.riskPerTradePct ?? 1.0,
+      next.setAtrStopMultiplier ?? 2.5,
+      next.usAtrStopMultiplier ?? 2.5,
+      next.cryptoAtrStopMultiplier ?? next.atrStopMultiplier ?? 2.0,
+      next.goldAtrStopMultiplier ?? next.atrStopMultiplier ?? 2.0,
     ],
   );
 
@@ -430,9 +499,10 @@ export async function getWatchlistStates(): Promise<{
       r.market === 'SET' ? 'SET' : r.market === 'CRYPTO' ? 'CRYPTO' : r.market === 'GOLD' ? 'GOLD' : 'US';
     const minFloor = mkt === 'CRYPTO' ? CRYPTO_TICK_SIZE : mkt === 'GOLD' ? GOLD_TICK_SIZE : 0.01;
     const bearDivCaution = Boolean(r.bear_div_caution);
+    const mktAtrStop = getMarketAtrStopMultiplier(settings, mkt);
     const mult = bearDivCaution
-      ? settings.atrCautionMultiplier
-      : settings.atrStopMultiplier;
+      ? Math.min(settings.atrCautionMultiplier, mktAtrStop)
+      : mktAtrStop;
     const stop =
       isSynced && rawClose > 0
         ? floorToValidTick(Math.max(minFloor, rawClose - atr14 * mult), mkt)
@@ -669,6 +739,13 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
       };
     });
 
+    const mktCode: MarketCode =
+      meta.market === 'SET' ? 'SET' : meta.market === 'CRYPTO' ? 'CRYPTO' : meta.market === 'GOLD' ? 'GOLD' : 'US';
+    const effectiveSettings: UserSettings = {
+      ...settings,
+      riskPerTradePct: getMarketRiskPerTradePct(settings, mktCode),
+      atrStopMultiplier: getMarketAtrStopMultiplier(settings, mktCode),
+    };
     const bundle = computeFullSymbolBundle({
       symbol: meta.symbol,
       name: meta.name,
@@ -680,7 +757,7 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
       corporateActions: meta.corporateActionGuard.action
         ? [meta.corporateActionGuard.action]
         : [],
-      settings,
+      settings: effectiveSettings,
     });
 
     const sigRes = await dbQueryStrict<{
@@ -751,7 +828,7 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
       bars: bundle.bars,
       divergences: bundle.divergences,
       recentSignals,
-      settings,
+      settings: effectiveSettings,
       allSymbols,
     };
   }

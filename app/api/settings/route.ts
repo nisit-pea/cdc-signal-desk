@@ -70,6 +70,30 @@ export async function PUT(request: NextRequest) {
     if (typeof body.maxPortfolioRiskPct === 'number' && Number.isFinite(body.maxPortfolioRiskPct)) {
       sanitized.maxPortfolioRiskPct = Math.max(1, Math.min(25, Number(body.maxPortfolioRiskPct.toFixed(2))));
     }
+    if (typeof body.setRiskPerTradePct === 'number' && Number.isFinite(body.setRiskPerTradePct)) {
+      sanitized.setRiskPerTradePct = Math.max(0.1, Math.min(5, Number(body.setRiskPerTradePct.toFixed(2))));
+    }
+    if (typeof body.usRiskPerTradePct === 'number' && Number.isFinite(body.usRiskPerTradePct)) {
+      sanitized.usRiskPerTradePct = Math.max(0.1, Math.min(5, Number(body.usRiskPerTradePct.toFixed(2))));
+    }
+    if (typeof body.cryptoRiskPerTradePct === 'number' && Number.isFinite(body.cryptoRiskPerTradePct)) {
+      sanitized.cryptoRiskPerTradePct = Math.max(0.1, Math.min(5, Number(body.cryptoRiskPerTradePct.toFixed(2))));
+    }
+    if (typeof body.goldRiskPerTradePct === 'number' && Number.isFinite(body.goldRiskPerTradePct)) {
+      sanitized.goldRiskPerTradePct = Math.max(0.1, Math.min(5, Number(body.goldRiskPerTradePct.toFixed(2))));
+    }
+    if (typeof body.setAtrStopMultiplier === 'number' && Number.isFinite(body.setAtrStopMultiplier)) {
+      sanitized.setAtrStopMultiplier = Math.max(0.5, Math.min(5, Number(body.setAtrStopMultiplier.toFixed(2))));
+    }
+    if (typeof body.usAtrStopMultiplier === 'number' && Number.isFinite(body.usAtrStopMultiplier)) {
+      sanitized.usAtrStopMultiplier = Math.max(0.5, Math.min(5, Number(body.usAtrStopMultiplier.toFixed(2))));
+    }
+    if (typeof body.cryptoAtrStopMultiplier === 'number' && Number.isFinite(body.cryptoAtrStopMultiplier)) {
+      sanitized.cryptoAtrStopMultiplier = Math.max(0.5, Math.min(5, Number(body.cryptoAtrStopMultiplier.toFixed(2))));
+    }
+    if (typeof body.goldAtrStopMultiplier === 'number' && Number.isFinite(body.goldAtrStopMultiplier)) {
+      sanitized.goldAtrStopMultiplier = Math.max(0.5, Math.min(5, Number(body.goldAtrStopMultiplier.toFixed(2))));
+    }
     if (typeof body.setCommissionPct === 'number') {
       sanitized.setCommissionPct = Math.max(0, Math.min(2, body.setCommissionPct));
     }

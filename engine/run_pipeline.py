@@ -124,14 +124,22 @@ class PipelineSettings:
 
     role_config: RoleMachineConfig = field(default_factory=RoleMachineConfig)
     div_config: DivergenceConfig = field(default_factory=DivergenceConfig)
-    set_capital_thb: float = 1_000_000.0
-    us_capital_usd: float = 10_000.0
-    crypto_capital_usd: float = 10_000.0
-    gold_capital_usd: float = 10_000.0
+    set_capital_thb: float = 566_000.0
+    us_capital_usd: float = 18_350.0
+    crypto_capital_usd: float = 4_780.0
+    gold_capital_usd: float = 19_460.0
     usd_thb_rate: float = 34.5
-    risk_per_trade_pct: float = 1.5
+    risk_per_trade_pct: float = 1.0
     max_position_pct: float = 20.0
     max_portfolio_risk_pct: float = 6.0
+    set_risk_per_trade_pct: float = 1.0
+    us_risk_per_trade_pct: float = 1.0
+    crypto_risk_per_trade_pct: float = 0.5
+    gold_risk_per_trade_pct: float = 1.0
+    set_atr_stop_multiplier: float = 2.5
+    us_atr_stop_multiplier: float = 2.5
+    crypto_atr_stop_multiplier: float = 2.0
+    gold_atr_stop_multiplier: float = 2.0
     set_commission_pct: float = 0.075
     us_commission_pct: float = 0.15
     crypto_commission_pct: float = 0.25
@@ -185,6 +193,37 @@ class PipelineSettings:
         if market == "GOLD":
             return self.gold_gate_mode
         return "D"
+
+    def risk_per_trade_pct_for_market(self, market: MarketCode) -> float:
+        if market == "SET":
+            return self.set_risk_per_trade_pct
+        if market == "CRYPTO":
+            return self.crypto_risk_per_trade_pct
+        if market == "GOLD":
+            return self.gold_risk_per_trade_pct
+        return self.us_risk_per_trade_pct
+
+    def atr_stop_multiplier_for_market(self, market: MarketCode) -> float:
+        if market == "SET":
+            return self.set_atr_stop_multiplier
+        if market == "CRYPTO":
+            return self.crypto_atr_stop_multiplier
+        if market == "GOLD":
+            return self.gold_atr_stop_multiplier
+        return self.us_atr_stop_multiplier
+
+    def role_config_for_market(self, market: MarketCode) -> RoleMachineConfig:
+        stop_mult = max(0.5, float(self.atr_stop_multiplier_for_market(market)))
+        caution_mult = max(0.5, float(self.role_config.bear_caution_atr_multiplier))
+        if caution_mult >= stop_mult:
+            caution_mult = max(0.5, round(stop_mult * 0.65, 2))
+        return RoleMachineConfig(
+            buy_trigger_mode=self.role_config.buy_trigger_mode,
+            bull_memory_bars=self.role_config.bull_memory_bars,
+            atr_multiplier=stop_mult,
+            bear_caution_atr_multiplier=caution_mult,
+            corp_action_guard_enabled=self.role_config.corp_action_guard_enabled,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1281,7 +1320,11 @@ def load_pg_pipeline_settings(cur: Any) -> PipelineSettings:
                round_set_lot,
                gold_capital_usd, gold_commission_pct, slippage_bps_gold,
                set_gate_mode, us_gate_mode, crypto_gate_mode, gold_gate_mode,
-               max_portfolio_risk_pct
+               max_portfolio_risk_pct,
+               set_risk_per_trade_pct, us_risk_per_trade_pct,
+               crypto_risk_per_trade_pct, gold_risk_per_trade_pct,
+               set_atr_stop_multiplier, us_atr_stop_multiplier,
+               crypto_atr_stop_multiplier, gold_atr_stop_multiplier
         FROM user_settings
         WHERE id = 1
         """
@@ -1338,7 +1381,31 @@ def load_pg_pipeline_settings(cur: Any) -> PipelineSettings:
         us_gate_mode=_normalize_gate_mode(row[27], "C"),
         crypto_gate_mode=_normalize_gate_mode(row[28], "A"),
         gold_gate_mode=_normalize_gate_mode(row[29], "B"),
-        max_portfolio_risk_pct=float(row[30]) if row[30] is not None else 6.0,
+        max_portfolio_risk_pct=float(row[30]) if len(row) > 30 and row[30] is not None else 6.0,
+        set_risk_per_trade_pct=(
+            float(row[31]) if len(row) > 31 and row[31] is not None else float(row[12])
+        ),
+        us_risk_per_trade_pct=(
+            float(row[32]) if len(row) > 32 and row[32] is not None else float(row[12])
+        ),
+        crypto_risk_per_trade_pct=(
+            float(row[33]) if len(row) > 33 and row[33] is not None else float(row[12])
+        ),
+        gold_risk_per_trade_pct=(
+            float(row[34]) if len(row) > 34 and row[34] is not None else float(row[12])
+        ),
+        set_atr_stop_multiplier=(
+            max(0.5, float(row[35])) if len(row) > 35 and row[35] is not None else stop_mult
+        ),
+        us_atr_stop_multiplier=(
+            max(0.5, float(row[36])) if len(row) > 36 and row[36] is not None else stop_mult
+        ),
+        crypto_atr_stop_multiplier=(
+            max(0.5, float(row[37])) if len(row) > 37 and row[37] is not None else stop_mult
+        ),
+        gold_atr_stop_multiplier=(
+            max(0.5, float(row[38])) if len(row) > 38 and row[38] is not None else stop_mult
+        ),
     )
 
 
@@ -2165,11 +2232,11 @@ def run_pipeline(
                             us_capital_usd=settings.us_capital_usd,
                             crypto_capital_usd=settings.crypto_capital_usd,
                             gold_capital_usd=settings.gold_capital_usd,
-                            risk_per_trade_pct=settings.risk_per_trade_pct,
+                            risk_per_trade_pct=settings.risk_per_trade_pct_for_market(item.market),
                             max_position_pct=settings.max_position_pct,
                             round_set_lot=settings.round_set_lot,
                             div_config=settings.div_config,
-                            role_config=settings.role_config,
+                            role_config=settings.role_config_for_market(item.market),
                             benchmark_bars=bench_bars,
                             benchmark_symbol=bench_sym,
                             gate_mode=mkt_gate_mode,
@@ -2254,11 +2321,11 @@ def run_pipeline(
                     us_capital_usd=settings.us_capital_usd,
                     crypto_capital_usd=settings.crypto_capital_usd,
                     gold_capital_usd=settings.gold_capital_usd,
-                    risk_per_trade_pct=settings.risk_per_trade_pct,
+                    risk_per_trade_pct=settings.risk_per_trade_pct_for_market(item.market),
                     max_position_pct=settings.max_position_pct,
                     round_set_lot=settings.round_set_lot,
                     div_config=settings.div_config,
-                    role_config=settings.role_config,
+                    role_config=settings.role_config_for_market(item.market),
                     gate_mode=settings.gate_mode_for_market(item.market),
                 )
                 records.append(rec)

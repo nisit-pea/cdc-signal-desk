@@ -48,6 +48,14 @@ class PaperSettings:
     crypto_gate_mode: str = "A"
     gold_gate_mode: str = "B"
     max_portfolio_risk_pct: float = 6.0
+    set_risk_per_trade_pct: float = 1.0
+    us_risk_per_trade_pct: float = 1.0
+    crypto_risk_per_trade_pct: float = 0.5
+    gold_risk_per_trade_pct: float = 1.0
+    set_atr_stop_multiplier: float = 2.5
+    us_atr_stop_multiplier: float = 2.5
+    crypto_atr_stop_multiplier: float = 2.0
+    gold_atr_stop_multiplier: float = 2.0
 
     def commission_pct_for(self, market: str) -> float:
         m = market.upper()
@@ -87,6 +95,33 @@ class PaperSettings:
     def uses_stage_sizing(self, market: str) -> bool:
         """Return True when Weekly Stage sizing multiplier applies (Modes B and D)."""
         return self.gate_mode_for(market) in ("B", "D")
+
+    def risk_per_trade_pct_for(self, market: str) -> float:
+        m = market.upper()
+        if m == "SET":
+            return self.set_risk_per_trade_pct
+        if m == "CRYPTO":
+            return self.crypto_risk_per_trade_pct
+        if m == "GOLD":
+            return self.gold_risk_per_trade_pct
+        return self.us_risk_per_trade_pct
+
+    def atr_stop_multiplier_for(self, market: str) -> float:
+        m = market.upper()
+        if m == "SET":
+            return self.set_atr_stop_multiplier
+        if m == "CRYPTO":
+            return self.crypto_atr_stop_multiplier
+        if m == "GOLD":
+            return self.gold_atr_stop_multiplier
+        return self.us_atr_stop_multiplier
+
+    def atr_caution_multiplier_for(self, market: str) -> float:
+        stop_mult = max(0.5, float(self.atr_stop_multiplier_for(market)))
+        caution_mult = max(0.5, float(self.atr_caution_multiplier))
+        if caution_mult >= stop_mult:
+            return max(0.5, round(stop_mult * 0.65, 2))
+        return caution_mult
 
 
 def apply_slippage(raw_price: float, side: str, slippage_bps: int) -> float:
@@ -327,7 +362,11 @@ def _load_settings(cur: Any) -> PaperSettings:
                slippage_bps_set, slippage_bps_us, slippage_bps_crypto,
                gold_commission_pct, slippage_bps_gold,
                set_gate_mode, us_gate_mode, crypto_gate_mode, gold_gate_mode,
-               max_portfolio_risk_pct
+               max_portfolio_risk_pct,
+               set_risk_per_trade_pct, us_risk_per_trade_pct,
+               crypto_risk_per_trade_pct, gold_risk_per_trade_pct,
+               set_atr_stop_multiplier, us_atr_stop_multiplier,
+               crypto_atr_stop_multiplier, gold_atr_stop_multiplier
         FROM user_settings
         WHERE id = 1
         LIMIT 1
@@ -336,12 +375,14 @@ def _load_settings(cur: Any) -> PaperSettings:
     row = cur.fetchone()
     if not row:
         return PaperSettings()
+    base_risk = float(row[0] if row[0] is not None else 1.0)
+    base_atr = float(row[4] if row[4] is not None else 2.0)
     return PaperSettings(
-        risk_per_trade_pct=float(row[0] if row[0] is not None else 1.0),
+        risk_per_trade_pct=base_risk,
         max_position_pct=float(row[1] if row[1] is not None else 20.0),
         round_set_lot=bool(row[2] if row[2] is not None else True),
         corp_action_guard_enabled=bool(row[3] if row[3] is not None else True),
-        atr_stop_multiplier=float(row[4] if row[4] is not None else 2.0),
+        atr_stop_multiplier=base_atr,
         atr_caution_multiplier=float(row[5] if row[5] is not None else 1.5),
         set_commission_pct=float(row[6] if row[6] is not None else 0.075),
         us_commission_pct=float(row[7] if row[7] is not None else 0.15),
@@ -355,7 +396,15 @@ def _load_settings(cur: Any) -> PaperSettings:
         us_gate_mode=str(row[15] or "C").strip().upper(),
         crypto_gate_mode=str(row[16] or "A").strip().upper(),
         gold_gate_mode=str(row[17] or "B").strip().upper(),
-        max_portfolio_risk_pct=float(row[18] if row[18] is not None else 6.0),
+        max_portfolio_risk_pct=float(row[18] if len(row) > 18 and row[18] is not None else 6.0),
+        set_risk_per_trade_pct=float(row[19] if len(row) > 19 and row[19] is not None else base_risk),
+        us_risk_per_trade_pct=float(row[20] if len(row) > 20 and row[20] is not None else base_risk),
+        crypto_risk_per_trade_pct=float(row[21] if len(row) > 21 and row[21] is not None else base_risk),
+        gold_risk_per_trade_pct=float(row[22] if len(row) > 22 and row[22] is not None else base_risk),
+        set_atr_stop_multiplier=float(row[23] if len(row) > 23 and row[23] is not None else base_atr),
+        us_atr_stop_multiplier=float(row[24] if len(row) > 24 and row[24] is not None else base_atr),
+        crypto_atr_stop_multiplier=float(row[25] if len(row) > 25 and row[25] is not None else base_atr),
+        gold_atr_stop_multiplier=float(row[26] if len(row) > 26 and row[26] is not None else base_atr),
     )
 
 
@@ -400,6 +449,9 @@ def run_paper_trading_for_market(conn: Any, market: str) -> dict[str, Any]:
         settings = _load_settings(cur)
         comm_pct = settings.commission_pct_for(mkt)
         slip_bps = settings.slippage_bps_for(mkt)
+        mkt_risk_pct = settings.risk_per_trade_pct_for(mkt)
+        mkt_atr_stop = settings.atr_stop_multiplier_for(mkt)
+        mkt_atr_caution = settings.atr_caution_multiplier_for(mkt)
 
         # Load latest indicator states for active tradable symbols in this market
         cur.execute(
@@ -678,7 +730,7 @@ def run_paper_trading_for_market(conn: Any, market: str) -> dict[str, Any]:
             if sig_trigger_px > 0 and sig_stop_px > 0 and sig_trigger_px > sig_stop_px:
                 r_dist = sig_trigger_px - sig_stop_px
             else:
-                r_dist = max(0.0, sig_atr * settings.atr_stop_multiplier)
+                r_dist = max(0.0, sig_atr * mkt_atr_stop)
             stop_loss = max(min_floor, round(exec_price - r_dist, 8))
             if exec_price <= stop_loss:
                 continue
@@ -713,7 +765,7 @@ def run_paper_trading_for_market(conn: Any, market: str) -> dict[str, Any]:
                 cash_balance=cash_balance,
                 exec_price=exec_price,
                 stop_loss=stop_loss,
-                risk_per_trade_pct=settings.risk_per_trade_pct,
+                risk_per_trade_pct=mkt_risk_pct,
                 max_position_pct=settings.max_position_pct,
                 stage_size_mult=stage_mult,
                 commission_pct=comm_pct,
@@ -880,11 +932,7 @@ def run_paper_trading_for_market(conn: Any, market: str) -> dict[str, Any]:
                 summary["exits"] += 1
             else:
                 # EOD trailing stop ratchet upward (matches backtest_phase1 Step 4)
-                mult = (
-                    settings.atr_caution_multiplier
-                    if st["bear_div_caution"]
-                    else settings.atr_stop_multiplier
-                )
+                mult = mkt_atr_caution if st["bear_div_caution"] else mkt_atr_stop
                 candidate_stop = max(0.0, st["last_raw_close"] - st["atr14"] * mult)
                 new_stop = ratchet_stop_loss(curr_stop, candidate_stop)
                 if new_stop > curr_stop + 1e-8:

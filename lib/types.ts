@@ -83,6 +83,15 @@ export interface UserSettings {
   goldGateMode?: GateMode;
   // Phase 5.2 Additions (Portfolio Heat Cap)
   maxPortfolioRiskPct?: number;
+  // Phase 5.4 Additions (Per-Market Risk/Trade & ATR Stop Multiplier)
+  setRiskPerTradePct?: number;
+  usRiskPerTradePct?: number;
+  cryptoRiskPerTradePct?: number;
+  goldRiskPerTradePct?: number;
+  setAtrStopMultiplier?: number;
+  usAtrStopMultiplier?: number;
+  cryptoAtrStopMultiplier?: number;
+  goldAtrStopMultiplier?: number;
 }
 
 export interface CorporateActionItem {

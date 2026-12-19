@@ -494,7 +494,8 @@ def simulate_window_with_equity(
         if max_portfolio_risk_pct is not None
         else float(settings.max_portfolio_risk_pct)
     )
-    role_cfg = settings.role_config
+    role_cfg = settings.role_config_for_market(market)
+    mkt_risk_pct = settings.risk_per_trade_pct_for_market(market)
     min_floor = CRYPTO_TICK_SIZE if market == "CRYPTO" else 0.01
     daily_cash_factor = 1.0 + (max(0.0, cash_yield_pct) / 100.0) / TRADING_DAYS_PER_YEAR
 
@@ -581,7 +582,7 @@ def simulate_window_with_equity(
                 cash_balance=cash,
                 exec_price=entry_fill,
                 stop_loss=stop,
-                risk_per_trade_pct=settings.risk_per_trade_pct,
+                risk_per_trade_pct=mkt_risk_pct,
                 max_position_pct=settings.max_position_pct,
                 stage_size_mult=size_mult,
                 commission_pct=comm_pct,
@@ -594,7 +595,7 @@ def simulate_window_with_equity(
                 cash_balance=cash,
                 exec_price=entry_fill,
                 stop_loss=stop,
-                risk_per_trade_pct=settings.risk_per_trade_pct,
+                risk_per_trade_pct=mkt_risk_pct,
                 max_position_pct=settings.max_position_pct,
                 stage_size_mult=size_mult,
                 commission_pct=comm_pct,
@@ -1227,7 +1228,14 @@ def run_atr_sensitivity_plateau(
             bear_caution_atr_multiplier=caution_mult,
             corp_action_guard_enabled=settings.role_config.corp_action_guard_enabled,
         )
-        sweep_settings = replace(settings, role_config=sweep_role)
+        sweep_settings = replace(
+            settings,
+            role_config=sweep_role,
+            set_atr_stop_multiplier=atr_mult,
+            us_atr_stop_multiplier=atr_mult,
+            crypto_atr_stop_multiplier=atr_mult,
+            gold_atr_stop_multiplier=atr_mult,
+        )
         timelines = {
             inp.symbol: _prepare_symbol_timeline(inp, sweep_role, settings.div_config)
             for inp in valid_inputs
@@ -1611,6 +1619,10 @@ def load_research_sleeves(
         us_capital_usd=100_000.0,
         gold_capital_usd=100_000.0,
         risk_per_trade_pct=1.0,
+        set_risk_per_trade_pct=1.0,
+        us_risk_per_trade_pct=1.0,
+        crypto_risk_per_trade_pct=0.5,
+        gold_risk_per_trade_pct=1.0,
         max_position_pct=20.0,
         max_portfolio_risk_pct=6.0,
         us_commission_pct=0.05,
@@ -1699,8 +1711,10 @@ def run_longterm_validation(
         valid_inputs = [inp for inp in inputs if len(inp.bars) >= min_bars]
         if not valid_inputs:
             continue
+        mkt_role_cfg = settings.role_config_for_market(market)
+        mkt_risk_pct = settings.risk_per_trade_pct_for_market(market)
         timelines = {
-            inp.symbol: _prepare_symbol_timeline(inp, settings.role_config, settings.div_config)
+            inp.symbol: _prepare_symbol_timeline(inp, mkt_role_cfg, settings.div_config)
             for inp in valid_inputs
         }
         sim_by_label: dict[str, SimulationOutput] = {}
@@ -1727,7 +1741,7 @@ def run_longterm_validation(
                     trial_id=len(trial_ledger) + 1,
                     sleeve=sleeve_name,
                     variant=var,
-                    atr_stop_multiplier=settings.role_config.atr_multiplier,
+                    atr_stop_multiplier=mkt_role_cfg.atr_multiplier,
                     fill_mode=fill_mode,
                     n_obs=max(0, m.n_days - 1),
                     years=m.years,
@@ -1750,7 +1764,7 @@ def run_longterm_validation(
                     sleeve=sleeve_name,
                     variant=var,
                     span_years=m.years,
-                    risk_per_trade_pct=settings.risk_per_trade_pct,
+                    risk_per_trade_pct=mkt_risk_pct,
                     n_paths=n_bootstrap,
                     block_size=block_size,
                     horizon_years=horizon_years,

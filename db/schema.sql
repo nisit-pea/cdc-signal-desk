@@ -15,17 +15,17 @@ CREATE TABLE IF NOT EXISTS user_settings (
     atr_caution_multiplier      NUMERIC(5, 2) NOT NULL DEFAULT 1.50,
     corp_action_guard_enabled   BOOLEAN NOT NULL DEFAULT TRUE,
     -- Portfolio & Risk Management Settings (commission_pct = 1-way / per-side)
-    set_capital_thb             NUMERIC(16, 2) NOT NULL DEFAULT 1000000.00,
-    us_capital_usd              NUMERIC(16, 2) NOT NULL DEFAULT 10000.00,
+    set_capital_thb             NUMERIC(16, 2) NOT NULL DEFAULT 566000.00,
+    us_capital_usd              NUMERIC(16, 2) NOT NULL DEFAULT 18350.00,
     usd_thb_rate                NUMERIC(8, 4) NOT NULL DEFAULT 34.5000,
-    risk_per_trade_pct          NUMERIC(5, 2) NOT NULL DEFAULT 1.50,
+    risk_per_trade_pct          NUMERIC(5, 2) NOT NULL DEFAULT 1.00,
     max_position_pct            NUMERIC(5, 2) NOT NULL DEFAULT 20.00,
     set_commission_pct          NUMERIC(6, 4) NOT NULL DEFAULT 0.0750,
     us_commission_pct           NUMERIC(6, 4) NOT NULL DEFAULT 0.1500,
     round_set_lot               BOOLEAN NOT NULL DEFAULT TRUE,
     updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     -- Phase 1 Additions
-    crypto_capital_usd          NUMERIC(16, 2) NOT NULL DEFAULT 10000.00
+    crypto_capital_usd          NUMERIC(16, 2) NOT NULL DEFAULT 4780.00
                                     CHECK (crypto_capital_usd >= 0),
     crypto_commission_pct       NUMERIC(6, 4) NOT NULL DEFAULT 0.2500
                                     CHECK (crypto_commission_pct >= 0),
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS user_settings (
     slippage_bps_us             INTEGER NOT NULL DEFAULT 5 CHECK (slippage_bps_us >= 0),
     slippage_bps_crypto         INTEGER NOT NULL DEFAULT 10 CHECK (slippage_bps_crypto >= 0),
     -- Phase 4.3 Additions (Gold Spot / Cash Long-Only)
-    gold_capital_usd            NUMERIC(16, 2) NOT NULL DEFAULT 10000.00
+    gold_capital_usd            NUMERIC(16, 2) NOT NULL DEFAULT 19460.00
                                     CHECK (gold_capital_usd >= 0),
     gold_commission_pct         NUMERIC(6, 4) NOT NULL DEFAULT 0.1000
                                     CHECK (gold_commission_pct >= 0),
@@ -53,7 +53,24 @@ CREATE TABLE IF NOT EXISTS user_settings (
                                     CHECK (gold_gate_mode IN ('A', 'B', 'C', 'D')),
     -- Phase 5.2 Additions (Portfolio Heat Cap)
     max_portfolio_risk_pct      NUMERIC(5, 2) NOT NULL DEFAULT 6.00
-                                    CHECK (max_portfolio_risk_pct BETWEEN 1.00 AND 25.00)
+                                    CHECK (max_portfolio_risk_pct BETWEEN 1.00 AND 25.00),
+    -- Phase 5.4 Additions (Per-Market Risk/Trade & ATR Stop Multiplier)
+    set_risk_per_trade_pct      NUMERIC(5, 2) NOT NULL DEFAULT 1.00
+                                    CHECK (set_risk_per_trade_pct BETWEEN 0.10 AND 5.00),
+    us_risk_per_trade_pct       NUMERIC(5, 2) NOT NULL DEFAULT 1.00
+                                    CHECK (us_risk_per_trade_pct BETWEEN 0.10 AND 5.00),
+    crypto_risk_per_trade_pct   NUMERIC(5, 2) NOT NULL DEFAULT 0.50
+                                    CHECK (crypto_risk_per_trade_pct BETWEEN 0.10 AND 5.00),
+    gold_risk_per_trade_pct     NUMERIC(5, 2) NOT NULL DEFAULT 1.00
+                                    CHECK (gold_risk_per_trade_pct BETWEEN 0.10 AND 5.00),
+    set_atr_stop_multiplier     NUMERIC(5, 2) NOT NULL DEFAULT 2.50
+                                    CHECK (set_atr_stop_multiplier BETWEEN 0.50 AND 5.00),
+    us_atr_stop_multiplier      NUMERIC(5, 2) NOT NULL DEFAULT 2.50
+                                    CHECK (us_atr_stop_multiplier BETWEEN 0.50 AND 5.00),
+    crypto_atr_stop_multiplier  NUMERIC(5, 2) NOT NULL DEFAULT 2.00
+                                    CHECK (crypto_atr_stop_multiplier BETWEEN 0.50 AND 5.00),
+    gold_atr_stop_multiplier    NUMERIC(5, 2) NOT NULL DEFAULT 2.00
+                                    CHECK (gold_atr_stop_multiplier BETWEEN 0.50 AND 5.00)
 );
 
 INSERT INTO user_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
@@ -280,22 +297,22 @@ CREATE TABLE IF NOT EXISTS demo_equity_snapshots (
 
 INSERT INTO demo_accounts (account_id, market, currency, initial_capital, cash_balance, started_at)
 SELECT 'SET', 'SET', 'THB',
-       COALESCE((SELECT set_capital_thb FROM user_settings WHERE id = 1), 1000000),
-       COALESCE((SELECT set_capital_thb FROM user_settings WHERE id = 1), 1000000),
+       COALESCE((SELECT set_capital_thb FROM user_settings WHERE id = 1), 566000),
+       COALESCE((SELECT set_capital_thb FROM user_settings WHERE id = 1), 566000),
        CURRENT_DATE
 ON CONFLICT (account_id) DO NOTHING;
 
 INSERT INTO demo_accounts (account_id, market, currency, initial_capital, cash_balance, started_at)
 SELECT 'US', 'US', 'USD',
-       COALESCE((SELECT us_capital_usd FROM user_settings WHERE id = 1), 10000),
-       COALESCE((SELECT us_capital_usd FROM user_settings WHERE id = 1), 10000),
+       COALESCE((SELECT us_capital_usd FROM user_settings WHERE id = 1), 18350),
+       COALESCE((SELECT us_capital_usd FROM user_settings WHERE id = 1), 18350),
        CURRENT_DATE
 ON CONFLICT (account_id) DO NOTHING;
 
 INSERT INTO demo_accounts (account_id, market, currency, initial_capital, cash_balance, started_at)
 SELECT 'CRYPTO', 'CRYPTO', 'USD',
-       COALESCE((SELECT crypto_capital_usd FROM user_settings WHERE id = 1), 10000),
-       COALESCE((SELECT crypto_capital_usd FROM user_settings WHERE id = 1), 10000),
+       COALESCE((SELECT crypto_capital_usd FROM user_settings WHERE id = 1), 4780),
+       COALESCE((SELECT crypto_capital_usd FROM user_settings WHERE id = 1), 4780),
        CURRENT_DATE
 ON CONFLICT (account_id) DO NOTHING;
 
@@ -348,8 +365,8 @@ CREATE INDEX IF NOT EXISTS idx_backtest_results_run_market
 
 INSERT INTO demo_accounts (account_id, market, currency, initial_capital, cash_balance, started_at)
 SELECT 'GOLD', 'GOLD', 'USD',
-       COALESCE((SELECT gold_capital_usd FROM user_settings WHERE id = 1), 10000),
-       COALESCE((SELECT gold_capital_usd FROM user_settings WHERE id = 1), 10000),
+       COALESCE((SELECT gold_capital_usd FROM user_settings WHERE id = 1), 19460),
+       COALESCE((SELECT gold_capital_usd FROM user_settings WHERE id = 1), 19460),
        CURRENT_DATE
 ON CONFLICT (account_id) DO NOTHING;
 

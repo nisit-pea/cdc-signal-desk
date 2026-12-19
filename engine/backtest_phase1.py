@@ -266,7 +266,8 @@ def run_market_backtest_with_trades(
         if max_portfolio_risk_pct is not None
         else float(settings.max_portfolio_risk_pct)
     )
-    role_cfg = settings.role_config
+    role_cfg = settings.role_config_for_market(market)
+    mkt_risk_pct = settings.risk_per_trade_pct_for_market(market)
     div_cfg = settings.div_config
     min_floor = CRYPTO_TICK_SIZE if market == "CRYPTO" else 0.01
 
@@ -408,7 +409,7 @@ def run_market_backtest_with_trades(
                 cash_balance=cash,
                 exec_price=entry_fill,
                 stop_loss=stop,
-                risk_per_trade_pct=settings.risk_per_trade_pct,
+                risk_per_trade_pct=mkt_risk_pct,
                 max_position_pct=settings.max_position_pct,
                 stage_size_mult=size_mult,
                 commission_pct=comm_pct,
@@ -421,7 +422,7 @@ def run_market_backtest_with_trades(
                 cash_balance=cash,
                 exec_price=entry_fill,
                 stop_loss=stop,
-                risk_per_trade_pct=settings.risk_per_trade_pct,
+                risk_per_trade_pct=mkt_risk_pct,
                 max_position_pct=settings.max_position_pct,
                 stage_size_mult=size_mult,
                 commission_pct=comm_pct,
@@ -1035,6 +1036,10 @@ def format_report(
         f"Comm (1-way): SET={settings.set_commission_pct:.3f}% | US={settings.us_commission_pct:.3f}% | "
         f"CRYPTO={settings.crypto_commission_pct:.3f}% | GOLD={settings.gold_commission_pct:.3f}%  |  "
         f"Slippage: {settings.slippage_bps_set}/{settings.slippage_bps_us}/{settings.slippage_bps_crypto}/{settings.slippage_bps_gold} bps",
+        f"Risk/Trade: SET={settings.set_risk_per_trade_pct:.2f}% | US={settings.us_risk_per_trade_pct:.2f}% | "
+        f"CRYPTO={settings.crypto_risk_per_trade_pct:.2f}% | GOLD={settings.gold_risk_per_trade_pct:.2f}%  |  "
+        f"ATR Stop: {settings.set_atr_stop_multiplier:.2f}/{settings.us_atr_stop_multiplier:.2f}/"
+        f"{settings.crypto_atr_stop_multiplier:.2f}/{settings.gold_atr_stop_multiplier:.2f}x",
         "",
     ]
     markets: list[MarketCode] = ["SET", "US", "CRYPTO", "GOLD"]

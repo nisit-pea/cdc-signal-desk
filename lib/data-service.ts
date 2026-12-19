@@ -467,6 +467,63 @@ export async function getWatchlistStates(): Promise<{
     caMap.set(r.symbol, list);
   }
 
+  // For IPO / short-history symbols (< 250 bars) that have bars in `daily_ohlcv`
+  // but no `indicator_states` row yet, load their bars in 1 batched query so the
+  // Watchlist scanner displays real prices/CDC/RSI/ATR instead of $0.00.
+  const unsyncedSymbols = stateRes.rows
+    .filter((r) => r.market !== 'INDEX' && (r.last_trade_date === null || r.last_raw_close === null))
+    .map((r) => r.symbol);
+
+  const unsyncedOhlcvMap = new Map<string, RawBarInput[]>();
+  if (unsyncedSymbols.length > 0) {
+    const ohlcvRes = await dbQueryStrict<{
+      symbol: string;
+      trade_date: Date | string;
+      raw_open: string;
+      raw_high: string;
+      raw_low: string;
+      raw_close: string;
+      adj_close: string;
+      volume: string;
+    }>(
+      `
+      SELECT symbol, trade_date, raw_open, raw_high, raw_low, raw_close, adj_close, volume
+      FROM (
+        SELECT symbol, trade_date, raw_open, raw_high, raw_low, raw_close, adj_close, volume,
+               ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY trade_date DESC) AS rn
+        FROM daily_ohlcv
+        WHERE symbol = ANY($1::text[])
+      ) sub
+      WHERE rn <= 400
+      ORDER BY symbol ASC, trade_date ASC
+      `,
+      [unsyncedSymbols],
+    );
+
+    for (const row of ohlcvRes.rows) {
+      const o = Number(row.raw_open);
+      const h = Number(row.raw_high);
+      const l = Number(row.raw_low);
+      const c = Number(row.raw_close);
+      const ac = Number(row.adj_close);
+      const ratio = c > 0 ? ac / c : 1;
+      const list = unsyncedOhlcvMap.get(row.symbol) ?? [];
+      list.push({
+        time: toIsoDate(row.trade_date),
+        open: o,
+        high: h,
+        low: l,
+        close: c,
+        adjOpen: o * ratio,
+        adjHigh: h * ratio,
+        adjLow: l * ratio,
+        adjClose: ac,
+        volume: Number(row.volume ?? 0),
+      });
+      unsyncedOhlcvMap.set(row.symbol, list);
+    }
+  }
+
   const items: WatchlistItemState[] = [];
   const indices: MarketIndexSummary[] = [];
 
@@ -497,6 +554,65 @@ export async function getWatchlistStates(): Promise<{
 
     const mkt: MarketCode =
       r.market === 'SET' ? 'SET' : r.market === 'CRYPTO' ? 'CRYPTO' : r.market === 'GOLD' ? 'GOLD' : 'US';
+    const dbQtyStep = toNullableNumber(r.qty_step);
+
+    const unsyncedBars = !isSynced ? unsyncedOhlcvMap.get(r.symbol) : undefined;
+    if (unsyncedBars && unsyncedBars.length > 0) {
+      const effectiveSettings: UserSettings = {
+        ...settings,
+        riskPerTradePct: getMarketRiskPerTradePct(settings, mkt),
+        atrStopMultiplier: getMarketAtrStopMultiplier(settings, mkt),
+      };
+      const bundle = computeFullSymbolBundle({
+        symbol: r.symbol,
+        name: r.name || r.symbol,
+        thaiName: r.thai_name || r.name || r.symbol,
+        market: r.market,
+        sector: r.sector || (mkt === 'CRYPTO' ? 'Crypto' : mkt === 'GOLD' ? 'Gold & Commodities' : 'General'),
+        currency: r.currency || (mkt === 'SET' ? 'THB' : 'USD'),
+        rawBars: unsyncedBars,
+        corporateActions: mkt === 'CRYPTO' || mkt === 'GOLD' ? [] : (caMap.get(r.symbol) ?? []),
+        settings: effectiveSettings,
+      });
+      const resolvedQtyStep =
+        mkt !== 'SET' && dbQtyStep !== null && dbQtyStep > 0
+          ? dbQtyStep
+          : bundle.state.boardLotSize;
+
+      items.push({
+        ...bundle.state,
+        isTradable: r.is_tradable ?? true,
+        qtyStep: resolvedQtyStep,
+        boardLotSize: resolvedQtyStep,
+        // Keep IPO (< 250 bars) blocked from active signals & entry gates
+        activeSignal: 'NEUTRAL',
+        bullDivMemory: false,
+        pivotLowPrice: null,
+        memoryBarsRemaining: 0,
+        hiddenBullDetected: false,
+        bearDivCaution: false,
+        chop14: null,
+        er20: null,
+        isSqueeze: null,
+        regimeLabel: null,
+        weeklyBarDate: null,
+        weeklyStage: null,
+        weeklySubstage: null,
+        ema30W: null,
+        ema30SlopePct: null,
+        distFromMa30Pct: null,
+        s3SupportFloor: null,
+        intraweekFloorBreach: false,
+        volRatioW: null,
+        stageSizeMultLong: null,
+        stageSizeMultShortStudy: null,
+        gateStatus: 'INSUFFICIENT_HISTORY',
+        mansfieldRs: null,
+        mansfieldRsBenchmark: null,
+      });
+      continue;
+    }
+
     const minFloor = mkt === 'CRYPTO' ? CRYPTO_TICK_SIZE : mkt === 'GOLD' ? GOLD_TICK_SIZE : 0.01;
     const bearDivCaution = Boolean(r.bear_div_caution);
     const mktAtrStop = getMarketAtrStopMultiplier(settings, mkt);
@@ -508,7 +624,6 @@ export async function getWatchlistStates(): Promise<{
         ? floorToValidTick(Math.max(minFloor, rawClose - atr14 * mult), mkt)
         : 0;
     const safePriceForRules = rawClose > 0 ? rawClose : 1;
-    const dbQtyStep = toNullableNumber(r.qty_step);
     const resolvedQtyStep =
       mkt !== 'SET' && dbQtyStep !== null && dbQtyStep > 0
         ? dbQtyStep

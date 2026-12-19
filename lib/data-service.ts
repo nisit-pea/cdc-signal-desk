@@ -822,9 +822,25 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
         }))
         : bundle.signalsLog.slice(-15).reverse();
 
+    // For IPO / short-history symbols (< 250 bars) not yet in `indicator_states`,
+    // hydrate header & position-sizing calculator fields from the computed chart bundle
+    // while keeping Python (`indicator_states`) as single source of truth for synced symbols.
+    const resolvedStock: WatchlistItemState =
+      meta.lastRawClose > 0 || bundle.state.lastRawClose <= 0
+        ? meta
+        : {
+          ...meta,
+          ...bundle.state,
+          isTradable: meta.isTradable,
+          qtyStep: mktCode !== 'SET' ? (meta.qtyStep ?? bundle.state.qtyStep) : bundle.state.boardLotSize,
+          boardLotSize:
+            mktCode !== 'SET' ? meta.boardLotSize : bundle.state.boardLotSize,
+          gateStatus: meta.gateStatus ?? 'INSUFFICIENT_HISTORY',
+        };
+
     return {
       source: 'postgres',
-      stock: meta,
+      stock: resolvedStock,
       bars: bundle.bars,
       divergences: bundle.divergences,
       recentSignals,

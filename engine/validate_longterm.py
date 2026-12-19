@@ -325,8 +325,9 @@ def compute_equity_metrics(
     trades: Sequence[ClosedTradeRecord],
     time_in_market_pct: float,
     cash_yield_pct: float = 0.0,
+    risk_free_pct: Optional[float] = None,
 ) -> tuple[PerformanceMetrics, list[float]]:
-    """Compute CAGR, MaxDD, Underwater Months, Calmar, native Sharpe, Sortino, Ulcer, Skew & Kurt."""
+    """Compute CAGR, MaxDD, Underwater Months, Calmar, excess-return Sharpe/Sortino, Ulcer, Skew & Kurt."""
     n = len(equity_curve)
     if n < 2 or not dates or equity_curve[0] <= 0.0:
         empty = PerformanceMetrics(
@@ -394,24 +395,30 @@ def compute_equity_metrics(
                 max_uw_days = uw
     max_uw_months = max_uw_days / DAYS_PER_MONTH
 
-    # Daily Sharpe (non-annualized for DSR!) & Annualized Sharpe
-    mean_r = float(np.mean(rets))
-    std_r = float(np.std(rets, ddof=1)) if len(rets) > 1 else 0.0
-    daily_sharpe = (mean_r / std_r) if std_r > 1e-12 else 0.0
+    # Subtract daily Risk-Free Rate (= cash_yield_pct by default) so idle cash yield
+    # does not inflate Sharpe / Sortino / DSR on low Time-in-Market strategies
+    rf_pct = cash_yield_pct if risk_free_pct is None else risk_free_pct
+    daily_rf = (max(0.0, rf_pct) / 100.0) / TRADING_DAYS_PER_YEAR
+    excess_rets = rets - daily_rf
+
+    # Daily Excess Sharpe (non-annualized for DSR!) & Annualized Sharpe
+    mean_ex = float(np.mean(excess_rets))
+    std_ex = float(np.std(excess_rets, ddof=1)) if len(excess_rets) > 1 else 0.0
+    daily_sharpe = (mean_ex / std_ex) if std_ex > 1e-12 else 0.0
     ann_sharpe = daily_sharpe * math.sqrt(TRADING_DAYS_PER_YEAR)
 
-    # Sortino Ratio (downside deviation relative to 0%)
-    neg_rets = np.minimum(rets, 0.0)
-    downside_dev = float(np.sqrt(np.mean(neg_rets ** 2)))
+    # Sortino Ratio (downside deviation relative to MAR = daily_rf)
+    neg_ex = np.minimum(excess_rets, 0.0)
+    downside_dev = float(np.sqrt(np.mean(neg_ex ** 2)))
     sortino = (
-        (mean_r * TRADING_DAYS_PER_YEAR) / (downside_dev * math.sqrt(TRADING_DAYS_PER_YEAR))
+        (mean_ex * TRADING_DAYS_PER_YEAR) / (downside_dev * math.sqrt(TRADING_DAYS_PER_YEAR))
         if downside_dev > 1e-12
         else 0.0
     )
 
-    # Skewness & Pearson Kurtosis (Normal = 3.0; NOT excess kurtosis)
-    if std_r > 1e-12 and len(rets) >= 4:
-        centered = (rets - mean_r) / std_r
+    # Skewness & Pearson Kurtosis on excess returns (Normal = 3.0; NOT excess kurtosis)
+    if std_ex > 1e-12 and len(excess_rets) >= 4:
+        centered = (excess_rets - mean_ex) / std_ex
         skew = float(np.mean(centered ** 3))
         kurt = float(np.mean(centered ** 4))
     else:
@@ -1203,6 +1210,11 @@ def run_atr_sensitivity_plateau(
     trial_ledger: Optional[list[TrialRecord]] = None,
 ) -> list[ATRSensitivityRow]:
     """Run 1D sensitivity sweep on `atr_stop_multiplier` to detect Parameter Plateaus vs Spikes."""
+    min_bars = max(MIN_PREHEAT_BARS, warmup_bars + 2)
+    valid_inputs = [inp for inp in inputs if len(inp.bars) >= min_bars]
+    if not valid_inputs:
+        return []
+
     raw_sims: list[tuple[float, float, SimulationOutput]] = []
     for atr_mult in atr_grid:
         caution_mult = max(0.5, round(min(settings.role_config.bear_caution_atr_multiplier, atr_mult * 0.75), 2))
@@ -1218,7 +1230,7 @@ def run_atr_sensitivity_plateau(
         sweep_settings = replace(settings, role_config=sweep_role)
         timelines = {
             inp.symbol: _prepare_symbol_timeline(inp, sweep_role, settings.div_config)
-            for inp in inputs
+            for inp in valid_inputs
         }
         sim = simulate_window_with_equity(
             market,
@@ -1290,6 +1302,7 @@ def simulate_buy_and_hold(
     warmup_bars: int = MIN_PREHEAT_BARS,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    risk_free_pct: float = 0.0,
 ) -> SimulationOutput:
     """Equal-weight Buy-and-Hold benchmark over the exact post-warmup date window."""
     comm_rate = settings.commission_pct_for_market(market) / 100.0
@@ -1343,6 +1356,7 @@ def simulate_buy_and_hold(
         trades=[],
         time_in_market_pct=100.0,
         cash_yield_pct=0.0,
+        risk_free_pct=risk_free_pct,
     )
     return SimulationOutput(m, post_dates, eq_curve, rets, [])
 
@@ -1563,8 +1577,10 @@ def load_research_sleeves(
     start_date: str = "2005-01-01",
     refresh_cache: bool = False,
     custom_symbols: Optional[Sequence[str]] = None,
+    warmup_bars: int = MIN_PREHEAT_BARS,
 ) -> tuple[dict[str, tuple[MarketCode, list[SymbolBacktestInput]]], PipelineSettings]:
     """Load Research Universe grouped into analytical sleeves (never writes to DB)."""
+    min_bars = max(MIN_PREHEAT_BARS, warmup_bars + 2)
     if universe == "postgres":
         inputs, settings = load_backtest_inputs(
             source="postgres",
@@ -1574,9 +1590,19 @@ def load_research_sleeves(
             cache_dir=None,
             bars_count=2000,
         )
+        valid_inputs: list[SymbolBacktestInput] = []
+        for x in inputs:
+            if len(x.bars) < min_bars:
+                print(
+                    f"  [SKIP] {x.symbol} ({x.market}): insufficient bars "
+                    f"({len(x.bars)} < {min_bars})",
+                    file=sys.stderr,
+                )
+                continue
+            valid_inputs.append(x)
         sleeves: dict[str, tuple[MarketCode, list[SymbolBacktestInput]]] = {}
         for mkt in ("SET", "US", "CRYPTO", "GOLD"):
-            grp = [x for x in inputs if x.market == mkt]
+            grp = [x for x in valid_inputs if x.market == mkt]
             if grp:
                 sleeves[f"PG_{mkt}"] = (mkt, grp)
         return sleeves, settings
@@ -1614,7 +1640,7 @@ def load_research_sleeves(
                     _save_bars_csv(cache_file, bars)
             bars = [b for b in bars if b.time >= start_date]
 
-        if len(bars) >= MIN_PREHEAT_BARS + 20:
+        if len(bars) >= max(min_bars, MIN_PREHEAT_BARS + 20):
             loaded[sym] = SymbolBacktestInput(
                 symbol=sym,
                 market="US",
@@ -1668,10 +1694,14 @@ def run_longterm_validation(
     crisis_rows: list[CrisisPeriodRow] = []
     primary_sims_for_dsr: list[tuple[str, VariantCode, SimulationOutput]] = []
 
+    min_bars = max(MIN_PREHEAT_BARS, warmup_bars + 2)
     for sleeve_name, (market, inputs) in sleeves.items():
+        valid_inputs = [inp for inp in inputs if len(inp.bars) >= min_bars]
+        if not valid_inputs:
+            continue
         timelines = {
             inp.symbol: _prepare_symbol_timeline(inp, settings.role_config, settings.div_config)
-            for inp in inputs
+            for inp in valid_inputs
         }
         sim_by_label: dict[str, SimulationOutput] = {}
         variant_sims: dict[VariantCode, SimulationOutput] = {}
@@ -1729,9 +1759,11 @@ def run_longterm_validation(
             )
 
         # Module 4: Benchmarks (Buy-and-Hold & 10-Month SMA)
-        bh_sim = simulate_buy_and_hold(market, inputs, settings, warmup_bars=warmup_bars)
+        bh_sim = simulate_buy_and_hold(
+            market, valid_inputs, settings, warmup_bars=warmup_bars, risk_free_pct=cash_yield_pct
+        )
         sma_sim = simulate_10m_sma(
-            market, inputs, settings, warmup_bars=warmup_bars, cash_yield_pct=cash_yield_pct
+            market, valid_inputs, settings, warmup_bars=warmup_bars, cash_yield_pct=cash_yield_pct
         )
         sim_by_label["Buy & Hold"] = bh_sim
         sim_by_label["10M SMA"] = sma_sim
@@ -1776,7 +1808,7 @@ def run_longterm_validation(
             run_atr_sensitivity_plateau(
                 sleeve=sleeve_name,
                 market=market,
-                inputs=inputs,
+                inputs=valid_inputs,
                 variant=focus_var,
                 settings=settings,
                 atr_grid=atr_grid,
@@ -1839,7 +1871,7 @@ def format_validation_markdown(report: dict[str, Any]) -> str:
     lines = [
         "# Phase 5.3 Multi-Cycle Long-Term Validation Report",
         f"- **Fill Mode:** `{cfg['fill_mode']}` | **Risk/Trade:** `{cfg['risk_per_trade_pct']:.2f}%` | "
-        f"**Max Heat:** `{cfg['max_portfolio_risk_pct']:.1f}%` | **Cash Yield:** `{cfg['cash_yield_pct']:.2f}%/yr`",
+        f"**Max Heat:** `{cfg['max_portfolio_risk_pct']:.1f}%` | **Cash Yield / Rf:** `{cfg['cash_yield_pct']:.2f}%/yr`",
         f"- **Bootstrap:** `{cfg['n_bootstrap']:,}` paths (`block_size={cfg['block_size']}`, `horizon={cfg['horizon_years']:.0f}y`) | "
         f"**Untouched Holdout:** `{cfg['holdout_pct']*100:.0f}%` | **Trial Ledger N_eff:** `{cfg['total_trials_logged']}`",
         "",
@@ -1979,6 +2011,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             start_date=args.start_date,
             refresh_cache=args.refresh_cache,
             custom_symbols=args.symbols,
+            warmup_bars=args.warmup_bars,
         )
         if not sleeves:
             print("[WARN] No symbols loaded for validation.")

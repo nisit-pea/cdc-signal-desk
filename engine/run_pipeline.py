@@ -2192,10 +2192,19 @@ def run_pipeline(
                             empty_fetches += 1
 
                         if len(bars) < MIN_PREHEAT_BARS:
-                            print(
-                                f"  [SKIP] {item.symbol}: insufficient bars "
-                                f"({len(bars)} < {MIN_PREHEAT_BARS})"
-                            )
+                            if bars and not used_db_history:
+                                upsert_pg_daily_ohlcv(cur, item.symbol, bars, max_bars=preheat_bars)
+                                conn.commit()
+                                print(
+                                    f"  [SKIP] {item.symbol}: insufficient bars for signals "
+                                    f"({len(bars)} < {MIN_PREHEAT_BARS}); "
+                                    f"saved {len(bars)} bar(s) to daily_ohlcv for charting"
+                                )
+                            else:
+                                print(
+                                    f"  [SKIP] {item.symbol}: insufficient bars "
+                                    f"({len(bars)} < {MIN_PREHEAT_BARS})"
+                                )
                             continue
 
                         if item.market in ("CRYPTO", "GOLD") or item.is_index:

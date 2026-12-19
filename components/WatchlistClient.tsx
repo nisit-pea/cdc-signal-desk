@@ -67,7 +67,7 @@ function TonePill({
   return (
     <span
       title={title}
-      className="inline-flex items-center rounded-full px-2.5 py-0.5 type-mono-sm whitespace-nowrap"
+      className="inline-flex items-center rounded-full px-2 py-0.5 type-mono-sm text-[11px] leading-tight whitespace-nowrap"
       style={{ backgroundColor: cssTint, color: cssOnTint }}
     >
       {label}
@@ -552,40 +552,40 @@ export function WatchlistClient({
           </div>
         )}
         <div className="overflow-x-auto -mx-6 px-6">
-          <table className="w-full min-w-[1080px] border-collapse">
+          <table className="w-full min-w-[960px] border-collapse">
             <thead>
               <tr className="bg-[var(--color-surface-subtle)] text-[var(--color-muted)] type-label-md">
-                <th className="rounded-l-2xl py-3 px-4 text-left font-medium">
+                <th className="rounded-l-2xl py-2.5 pl-3 pr-2 text-left font-medium whitespace-nowrap">
                   <button
                     type="button"
                     onClick={() => toggleSort('symbol')}
                     className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer"
                   >
-                    <span>สินทรัพย์ / Corporate Actions</span>
+                    <span>สินทรัพย์</span>
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
                   </button>
                 </th>
-                <th className="py-3 px-4 text-right font-medium">
+                <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">
                   <button
                     type="button"
                     onClick={() => toggleSort('lastRawClose')}
                     className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer"
                   >
-                    <span>ราคาปิด (Raw)</span>
+                    <span>ราคาปิด</span>
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
                   </button>
                 </th>
-                <th className="py-3 px-4 text-right font-medium">
+                <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">
                   <button
                     type="button"
                     onClick={() => toggleSort('pctChange')}
                     className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer"
                   >
-                    <span>เปลี่ยนแปลง</span>
+                    <span>เปลี่ยน %</span>
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
                   </button>
                 </th>
-                <th className="py-3 px-4 text-left font-medium">
+                <th className="py-2.5 px-2 text-left font-medium whitespace-nowrap">
                   <button
                     type="button"
                     onClick={() => toggleSort('cdcZone')}
@@ -595,39 +595,39 @@ export function WatchlistClient({
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
                   </button>
                 </th>
-                <th className="py-3 px-4 text-left font-medium">Stage / Regime / Gate</th>
-                <th className="py-3 px-4 text-right font-medium">
+                <th className="py-2.5 px-2 text-left font-medium whitespace-nowrap">Stage / Gate</th>
+                <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">
                   <button
                     type="button"
                     onClick={() => toggleSort('mansfieldRs')}
                     className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer"
                   >
-                    <span>RS (52W)</span>
+                    <span>RS</span>
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
                   </button>
                 </th>
-                <th className="py-3 px-4 text-left font-medium">State Machine</th>
-                <th className="py-3 px-4 text-right font-medium">
+                <th className="py-2.5 px-2 text-left font-medium whitespace-nowrap">สัญญาณ</th>
+                <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">
                   <button
                     type="button"
                     onClick={() => toggleSort('rsi14')}
                     className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer"
                   >
-                    <span>RSI(14)</span>
+                    <span>RSI</span>
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
                   </button>
                 </th>
-                <th className="py-3 px-4 text-right font-medium">
+                <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">
                   <button
                     type="button"
                     onClick={() => toggleSort('atr14')}
                     className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer"
                   >
-                    <span>ATR(14) / Stop</span>
+                    <span>ATR / Stop</span>
                     <ArrowDownUp className="h-3 w-3" strokeWidth={1.5} />
                   </button>
                 </th>
-                <th className="rounded-r-2xl py-3 px-4 text-right font-medium">แอ็กชัน</th>
+                <th className="rounded-r-2xl py-2.5 pl-2 pr-3 text-right font-medium whitespace-nowrap">แอ็กชัน</th>
               </tr>
             </thead>
             <tbody>
@@ -658,11 +658,11 @@ export function WatchlistClient({
                       key={s.symbol}
                       className="border-b border-[var(--color-hairline)] bg-[var(--color-surface)] hover:bg-[var(--color-surface-hover)] ui-transition"
                     >
-                      <td className="py-3.5 px-4">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                      <td className="py-2.5 pl-3 pr-2">
+                        <div className="flex flex-wrap items-center gap-1">
                           <Link
                             href={`/stock/${encodeURIComponent(s.symbol)}`}
-                            className="type-title-md text-[var(--color-ink)] hover:text-[var(--color-primary)] ui-transition"
+                            className="type-title-md text-[var(--color-ink)] hover:text-[var(--color-primary)] whitespace-nowrap ui-transition"
                           >
                             {s.symbol}
                           </Link>
@@ -675,17 +675,20 @@ export function WatchlistClient({
                               />
                             )}
                         </div>
-                        <p className="type-body-sm text-[var(--color-muted)] truncate max-w-[220px]">
+                        <p
+                          title={s.thaiName}
+                          className="type-body-sm text-[var(--color-muted)] truncate max-w-[165px] xl:max-w-[195px]"
+                        >
                           {s.thaiName}
                         </p>
                       </td>
 
-                      <td className="py-3.5 px-4 text-right type-mono-md text-[var(--color-ink)]">
+                      <td className="py-2.5 px-2 text-right type-mono-md tabular-nums whitespace-nowrap text-[var(--color-ink)]">
                         {formatAssetPrice(s.lastRawClose, s.currency, s.market)}
                       </td>
 
                       <td
-                        className="py-3.5 px-4 text-right type-mono-md"
+                        className="py-2.5 px-2 text-right type-mono-md tabular-nums whitespace-nowrap"
                         style={{
                           color: isPos ? 'var(--color-positive)' : 'var(--color-negative)',
                         }}
@@ -693,11 +696,11 @@ export function WatchlistClient({
                         {formatSignedPct(s.pctChange)}
                       </td>
 
-                      <td className="py-3.5 px-4">
+                      <td className="py-2.5 px-2 whitespace-nowrap">
                         <ZoneBadge zone={s.cdcZone} />
                       </td>
 
-                      <td className="py-3.5 px-4">
+                      <td className="py-2.5 px-2">
                         {stageMeta || regimeMeta || gateMeta ? (
                           <div className="flex flex-wrap items-center gap-1">
                             {stageMeta && (
@@ -726,15 +729,15 @@ export function WatchlistClient({
                             )}
                           </div>
                         ) : (
-                          <span className="type-mono-sm text-[var(--color-muted)]">รอซิงก์</span>
+                          <span className="type-mono-sm text-[var(--color-muted)] whitespace-nowrap">รอซิงก์</span>
                         )}
                       </td>
 
-                      <td className="py-3.5 px-4 text-right">
+                      <td className="py-2.5 px-2 text-right whitespace-nowrap">
                         {s.mansfieldRs != null ? (
                           <span
                             title={`Mansfield RS (52W) เทียบ ${s.mansfieldRsBenchmark ?? 'Benchmark'}`}
-                            className="inline-flex items-center rounded-full px-2.5 py-0.5 type-mono-sm whitespace-nowrap"
+                            className="inline-flex items-center rounded-full px-2 py-0.5 type-mono-sm tabular-nums whitespace-nowrap"
                             style={{
                               backgroundColor:
                                 s.mansfieldRs >= 0
@@ -754,26 +757,26 @@ export function WatchlistClient({
                         )}
                       </td>
 
-                      <td className="py-3.5 px-4">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                      <td className="py-2.5 px-2">
+                        <div className="flex flex-wrap items-center gap-1">
                           <StateSignalPill signal={s.activeSignal} />
                           {s.bullDivMemory && s.memoryBarsRemaining > 0 && (
-                            <span className="rounded-full bg-[var(--color-surface-subtle)] px-2.5 py-0.5 type-mono-sm text-[var(--color-muted)]">
+                            <span className="rounded-full bg-[var(--color-surface-subtle)] px-2 py-0.5 type-mono-sm whitespace-nowrap text-[var(--color-muted)]">
                               TTL {s.memoryBarsRemaining}d
                             </span>
                           )}
                         </div>
                       </td>
 
-                      <td className="py-3.5 px-4 text-right type-mono-md text-[var(--color-ink)]">
+                      <td className="py-2.5 px-2 text-right type-mono-md tabular-nums whitespace-nowrap text-[var(--color-ink)]">
                         {formatNumber(s.rsi14, 1)}
                       </td>
 
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="type-mono-md text-[var(--color-ink)]">
+                      <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                        <div className="type-mono-md tabular-nums text-[var(--color-ink)]">
                           {formatAssetNumber(s.atr14, s.market)}
                         </div>
-                        <div className="type-mono-sm text-[var(--color-danger)]">
+                        <div className="type-mono-sm tabular-nums text-[var(--color-danger)]">
                           {s.corporateActionGuard.suppressStopAlert ? (
                             <span className="text-[var(--color-on-primary-tint)]">
                               Ex-Date Guard
@@ -786,25 +789,26 @@ export function WatchlistClient({
                         </div>
                       </td>
 
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="inline-flex items-center justify-end gap-2">
+                      <td className="py-2.5 pl-2 pr-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
                           <Link
                             href={`/stock/${encodeURIComponent(s.symbol)}`}
-                            className={`inline-flex h-9 items-center rounded-full px-4 type-label-md whitespace-nowrap ui-transition ${canPlanBuy
+                            title={canPlanBuy ? 'วางแผนเข้าซื้อ' : 'ดูกราฟและรายละเอียดเจาะลึก'}
+                            className={`inline-flex h-8 items-center rounded-full px-2.5 type-label-md whitespace-nowrap ui-transition ${canPlanBuy
                               ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:bg-[var(--color-primary-hover)]'
                               : 'border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-ink)] hover:bg-[var(--color-surface-subtle)]'
                               }`}
                           >
-                            {canPlanBuy ? 'วางแผนเข้าซื้อ' : 'ดูรายละเอียด'}
+                            {canPlanBuy ? 'เข้าซื้อ' : 'เจาะลึก'}
                           </Link>
                           <button
                             type="button"
                             onClick={() => openEditModal(s)}
                             title={`แก้ไขรายละเอียด ${s.symbol}`}
                             aria-label={`แก้ไขรายละเอียด ${s.symbol}`}
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-muted)] hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] cursor-pointer ui-transition"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-muted)] hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] cursor-pointer ui-transition"
                           >
-                            <Pencil className="h-4 w-4" strokeWidth={1.5} />
+                            <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
                           </button>
                           <button
                             type="button"
@@ -812,9 +816,9 @@ export function WatchlistClient({
                             disabled={deletingSymbol === s.symbol}
                             title={`ลบ ${s.symbol} ออกจาก Watchlist`}
                             aria-label={`ลบ ${s.symbol} ออกจาก Watchlist`}
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-muted)] hover:border-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50 cursor-pointer ui-transition"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] text-[var(--color-muted)] hover:border-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50 cursor-pointer ui-transition"
                           >
-                            <Trash2 className="h-4 w-4" strokeWidth={1.5} />
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
                           </button>
                         </div>
                       </td>

@@ -123,8 +123,12 @@ def test_paper_trader_crypto_uses_0_5_pct_risk_and_2x_atr_on_inverse_vol_wallet(
                     (date(2026, 12, 18), 50_000.0, 49_500.0, 51_000.0),
                     (date(2026, 12, 17), 49_000.0, 48_500.0, 49_800.0),
                 ]
-            elif "FROM DEMO_TRADES" in q:
+            elif "FROM DEMO_TRADES" in q and "SELECT ID, SYMBOL" in q:
                 self.last_rows = list(self.open_trades)
+            elif "FROM DEMO_TRADES" in q and "SELECT SYMBOL, ENTRY_PRICE" in q:
+                self.last_rows = [(t[1], t[3], t[4], t[5]) for t in self.open_trades]
+            elif "FROM DEMO_TRADES" in q and "SELECT SYMBOL, QTY, ENTRY_PRICE" in q:
+                self.last_rows = [(t[1], t[5], t[3], t[7]) for t in self.open_trades]
             elif "COALESCE(SUM(REALIZED_PNL)" in q:
                 self.last_rows = [(0.0,)]
             elif "FROM SIGNALS_LOG" in q and "IS_EXECUTABLE = TRUE" in q:

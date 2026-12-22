@@ -2,14 +2,22 @@ name: Daily Stock Signal Sync (CDC ActionZone V3 + Phase 1)
 
 on:
   schedule:
-    # หุ้นไทย (SET) ปิดตลาด 16:30 น. (ATC ~16:40 น.) -> รัน 17:30 น. ICT (10:30 UTC จันทร์-ศุกร์)
-    - cron: '30 10 * * 1-5'
-    # หุ้นสหรัฐฯ (US) ปิดตลาด 16:00 ET (EST = 21:00 UTC / EDT = 20:00 UTC) -> รัน 04:45 น. ICT (21:45 UTC จันทร์-ศุกร์)
-    - cron: '45 21 * * 1-5'
-    # ทองคำโลก (GOLD / COMEX GC=F) ปิดแท่ง ~22:00 UTC -> รัน 05:30 น. ICT (22:30 UTC จันทร์-ศุกร์)
-    - cron: '30 22 * * 1-5'
-    # คริปโต (CRYPTO) ปิดแท่งรายวัน 00:00 UTC (07:00 น. ICT) -> รัน 07:30 น. ICT (00:30 UTC ทุกวัน)
-    - cron: '30 0 * * *'
+    # หุ้นไทย (SET) ปิดตลาด 16:30 น. (ATC ~16:40 น., guard 09:45 UTC)
+    # รอบหลัก: 18:17 น. ICT (11:17 UTC จันทร์-ศุกร์) | รอบ catch-up: 09:23 น. ICT (02:23 UTC อังคาร-เสาร์ เผื่อ Yahoo .BK อัปเดตช้า)
+    - cron: '17 11 * * 1-5'
+    - cron: '23 2 * * 2-6'
+    # หุ้นสหรัฐฯ (US) ปิดตลาด 16:00 ET (EST = 21:00 UTC / EDT = 20:00 UTC, guard 21:15 UTC)
+    # รอบหลัก: 04:53 น. ICT อังคาร-เสาร์ (21:53 UTC จันทร์-ศุกร์) | รอบ catch-up: 13:19 น. ICT (06:19 UTC อังคาร-เสาร์)
+    - cron: '53 21 * * 1-5'
+    - cron: '19 6 * * 2-6'
+    # ทองคำโลก (GOLD / COMEX GC=F) ปิดแท่ง ~22:00 UTC (guard 22:15 UTC)
+    # รอบหลัก: 05:37 น. ICT อังคาร-เสาร์ (22:37 UTC จันทร์-ศุกร์) | รอบ catch-up: 13:41 น. ICT (06:41 UTC อังคาร-เสาร์)
+    - cron: '37 22 * * 1-5'
+    - cron: '41 6 * * 2-6'
+    # คริปโต (CRYPTO) ปิดแท่งรายวัน 00:00 UTC (07:00 น. ICT)
+    # รอบหลัก: 08:13 น. ICT (01:13 UTC ทุกวัน) | รอบ catch-up: 20:47 น. ICT (13:47 UTC ทุกวัน เผื่อ Yahoo BTC/ETH อัปเดตช้า)
+    - cron: '13 1 * * *'
+    - cron: '47 13 * * *'
   workflow_dispatch:
     inputs:
       market:
@@ -87,13 +95,13 @@ jobs:
 
           if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
             TARGET_MARKET="${INPUT_MARKET:-ALL}"
-          elif [ "${EVENT_SCHEDULE}" = "30 10 * * 1-5" ]; then
+          elif [ "${EVENT_SCHEDULE}" = "17 11 * * 1-5" ] || [ "${EVENT_SCHEDULE}" = "23 2 * * 2-6" ]; then
             TARGET_MARKET="SET"
-          elif [ "${EVENT_SCHEDULE}" = "45 21 * * 1-5" ]; then
+          elif [ "${EVENT_SCHEDULE}" = "53 21 * * 1-5" ] || [ "${EVENT_SCHEDULE}" = "19 6 * * 2-6" ]; then
             TARGET_MARKET="US"
-          elif [ "${EVENT_SCHEDULE}" = "30 22 * * 1-5" ]; then
+          elif [ "${EVENT_SCHEDULE}" = "37 22 * * 1-5" ] || [ "${EVENT_SCHEDULE}" = "41 6 * * 2-6" ]; then
             TARGET_MARKET="GOLD"
-          elif [ "${EVENT_SCHEDULE}" = "30 0 * * *" ]; then
+          elif [ "${EVENT_SCHEDULE}" = "13 1 * * *" ] || [ "${EVENT_SCHEDULE}" = "47 13 * * *" ]; then
             TARGET_MARKET="CRYPTO"
           else
             TARGET_MARKET="ALL"

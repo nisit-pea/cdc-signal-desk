@@ -65,12 +65,17 @@ jobs:
             engine/stage_weekly.py \
             engine/mansfield_rs.py \
             engine/backtest_phase1.py \
+            engine/hub_notifier.py \
             engine/run_pipeline.py \
             engine/paper_trader.py
 
       - name: Run Python Signal Engine (5Y History -> PostgreSQL Upsert)
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          HUB_BASE_URL: ${{ secrets.HUB_BASE_URL }}
+          HUB_APP_ID: ${{ secrets.HUB_APP_ID || 'cdc-signal-desk' }}
+          HUB_PUSH_TOKEN: ${{ secrets.HUB_PUSH_TOKEN }}
+          APP_PUBLIC_URL: ${{ vars.APP_PUBLIC_URL || 'https://cdc-signal-desk.vercel.app' }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           INPUT_MARKET: ${{ github.event.inputs.market }}

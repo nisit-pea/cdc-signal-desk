@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
+import hashlib
 import json
 import math
 import os
@@ -22,8 +23,10 @@ from pathlib import Path
 import sqlite3
 import sys
 from typing import Any, Literal, Optional, Sequence
+from urllib.parse import quote
 
 from .divergence import DivergenceConfig, DivergenceEvent, detect_non_repainting_divergences
+from .hub_notifier import send_hub_alert
 from .indicators import (
     MIN_PREHEAT_BARS,
     PHASE1_MAX_HISTORY_BARS,
@@ -320,6 +323,121 @@ def _clamp_numeric(
     if val is None or not math.isfinite(val):
         return None
     return round(min(hi, max(lo, float(val))), digits)
+
+
+def _fmt_hub_price(value: float, currency: str) -> str:
+    if currency == "THB":
+        return f"฿{value:,.2f}"
+    if 0 < abs(value) < 1:
+        return f"${value:.6f}".rstrip("0").rstrip(".")
+    return f"${value:,.2f}"
+
+
+def _notify_new_trade_signals(
+    signals: Sequence[tuple[WatchlistSymbol, PipelineSignalRecord, EnrichedSignalLogRow]],
+) -> None:
+    """Group newly inserted executable BUY/SELL signals by market and push to Hub."""
+    if not signals:
+        return
+
+    grouped: dict[MarketCode, list[tuple[WatchlistSymbol, PipelineSignalRecord, EnrichedSignalLogRow]]] = {}
+    for entry in signals:
+        grouped.setdefault(entry[0].market, []).append(entry)
+
+    app_id = os.getenv("HUB_APP_ID", "cdc-signal-desk").strip() or "cdc-signal-desk"
+    app_public_url = (
+        os.getenv("APP_PUBLIC_URL", "https://cdc-signal-desk.vercel.app").strip().rstrip("/")
+    )
+
+    for mkt, group in grouped.items():
+        try:
+            # ให้ SELL (EXIT_SIGNAL) ขึ้นก่อน BUY และเรียงตาม symbol
+            ordered = sorted(
+                group,
+                key=lambda x: (0 if x[2].signal_type == "EXIT_SIGNAL" else 1, x[2].symbol),
+            )
+            buy_count = sum(1 for _, _, r in ordered if r.signal_type in _LONG_ENTRY_TYPES)
+            sell_count = sum(1 for _, _, r in ordered if r.signal_type == "EXIT_SIGNAL")
+            alert_status = "critical" if sell_count > 0 else "warning"
+            latest_date = max(r.trade_date for _, _, r in ordered)
+
+            sig_keys = sorted(f"{r.symbol}:{r.trade_date}:{r.signal_type}" for _, _, r in ordered)
+            sig_hash = hashlib.sha256(",".join(sig_keys).encode("utf-8")).hexdigest()[:16]
+            dedup_key = f"{app_id}:signals:{mkt}:{latest_date}:{sig_hash}"[:128]
+
+            if len(ordered) == 1:
+                item0, _, r0 = ordered[0]
+                action_th = "ขายออก" if r0.signal_type == "EXIT_SIGNAL" else "เข้าซื้อ"
+                summary = (
+                    f"สัญญาณ{action_th}ใหม่ ({mkt}): {r0.symbol} [{r0.signal_type}] "
+                    f"@ {_fmt_hub_price(r0.trigger_price, item0.currency)} ({r0.trade_date})"
+                )[:300]
+            else:
+                parts: list[str] = []
+                if buy_count > 0:
+                    parts.append(f"ซื้อ {buy_count}")
+                if sell_count > 0:
+                    parts.append(f"ขาย {sell_count}")
+                summary = (
+                    f"สัญญาณใหม่ตลาด {mkt} {len(ordered)} รายการ ({' / '.join(parts)}) ณ {latest_date}"
+                )[:300]
+
+            metrics: list[dict[str, Any]] = []
+            if buy_count > 0:
+                metrics.append(
+                    {"key": "buy_signals", "label": "สัญญาณซื้อใหม่", "value": buy_count, "unit": "ตัว"}
+                )
+            if sell_count > 0:
+                metrics.append(
+                    {"key": "sell_signals", "label": "สัญญาณขายใหม่", "value": sell_count, "unit": "ตัว"}
+                )
+
+            items: list[dict[str, Any]] = []
+            for it, _, r in ordered[:20]:
+                is_sell = r.signal_type == "EXIT_SIGNAL"
+                action_tag = "SELL" if is_sell else "BUY"
+                detail_parts = [f"Zone: {r.cdc_zone}"]
+                if not is_sell and r.suggested_stop_loss is not None:
+                    detail_parts.append(f"Stop: {_fmt_hub_price(r.suggested_stop_loss, it.currency)}")
+                detail_parts.append(f"RSI: {r.rsi14:.1f}")
+                if r.weekly_substage:
+                    detail_parts.append(f"S{r.weekly_substage}")
+                if r.regime_label:
+                    detail_parts.append(r.regime_label)
+                detail_parts.append(f"Date: {r.trade_date}")
+
+                deep_link = f"{app_public_url}/stock/{quote(r.symbol, safe='-._~')}"
+                item_obj: dict[str, Any] = {
+                    "id": f"{r.symbol}:{r.signal_type}:{r.trade_date}"[:64],
+                    "severity": "critical" if is_sell else "warning",
+                    "title": f"[{action_tag}] {r.symbol} — {r.signal_type} @ {_fmt_hub_price(r.trigger_price, it.currency)}"[:200],
+                    "detail": " | ".join(detail_parts)[:500],
+                    "action_required": True,
+                    "occurred_at": f"{r.trade_date}T00:00:00Z",
+                }
+                if len(deep_link) <= 512:
+                    item_obj["deep_link"] = deep_link
+                items.append(item_obj)
+
+            result = send_hub_alert(
+                status=alert_status,
+                dedup_key=dedup_key,
+                summary=summary,
+                cooldown_minutes=60,
+                metrics=metrics,
+                items=items,
+            )
+            if result.get("skipped"):
+                print(f"  [HUB] Skipped {mkt} signal alert ({result.get('error')})")
+            elif result.get("ok"):
+                print(f"  [HUB] Sent {mkt} signal alert ({len(ordered)} signal(s))")
+            else:
+                print(
+                    f"  [WARN] [HUB] Failed {mkt} signal alert: HTTP {result.get('http_status')} {result.get('body')}",
+                    file=sys.stderr,
+                )
+        except Exception as exc:
+            print(f"  [WARN] [HUB] Alert error for market={mkt}: {exc}", file=sys.stderr)
 
 
 def to_yahoo_ticker(symbol: str, market: str) -> str:
@@ -920,6 +1038,7 @@ def fetch_ohlcv_yfinance_batch(
                 )
 
     return results
+
 
 def _generate_sample_bars(
     item: WatchlistSymbol,
@@ -1559,6 +1678,7 @@ def upsert_pg_corporate_actions(
         list(dedup.values()),
     )
 
+
 _BENCHMARK_CANDIDATES: dict[MarketCode, tuple[str, ...]] = {
     "SET": ("^SET.BK", "TDEX.BK"),
     "US": ("^GSPC",),
@@ -1581,6 +1701,7 @@ def sort_symbols_benchmarks_first(
     symbols: Sequence[WatchlistSymbol],
 ) -> list[WatchlistSymbol]:
     """Order benchmark/index symbols ahead of equities/altcoins so Mansfield RS uses today's bar."""
+
     def _sort_key(item: WatchlistSymbol) -> tuple[int, int, str, str]:
         rank = _benchmark_priority(item.symbol, item.market)
         is_bench = item.is_index or rank is not None
@@ -1647,6 +1768,7 @@ def load_pg_daily_ohlcv(
             )
         )
     return out
+
 
 def upsert_pg_daily_ohlcv(
     cur: Any,
@@ -1804,10 +1926,15 @@ def upsert_pg_indicator_state(
     )
 
 
-def upsert_pg_signals_log(cur: Any, rows: Sequence[EnrichedSignalLogRow]) -> None:
-    """Upsert enriched transitions into `signals_log`, refreshing Phase 1 metadata on re-run."""
+def upsert_pg_signals_log(
+    cur: Any,
+    rows: Sequence[EnrichedSignalLogRow],
+    *,
+    return_inserted: bool = False,
+) -> list[EnrichedSignalLogRow]:
+    """Upsert enriched transitions into `signals_log`, optionally returning newly inserted rows."""
     if not rows:
-        return
+        return []
     from psycopg2.extras import execute_values  # type: ignore[import-not-found]
 
     records = [
@@ -1833,9 +1960,7 @@ def upsert_pg_signals_log(cur: Any, rows: Sequence[EnrichedSignalLogRow]) -> Non
         )
         for r in rows
     ]
-    execute_values(
-        cur,
-        """
+    base_sql = """
         INSERT INTO signals_log (
             symbol, trade_date, signal_type, cdc_zone,
             trigger_price, suggested_stop_loss, rsi14, atr14, notes,
@@ -1859,9 +1984,27 @@ def upsert_pg_signals_log(cur: Any, rows: Sequence[EnrichedSignalLogRow]) -> Non
             regime_label = EXCLUDED.regime_label,
             chop14 = EXCLUDED.chop14,
             er20 = EXCLUDED.er20
-        """,
+    """
+    if not return_inserted:
+        execute_values(cur, base_sql, records)
+        return []
+
+    returned = execute_values(
+        cur,
+        base_sql + "\n        RETURNING symbol, trade_date, signal_type, (xmax = 0) AS is_inserted",
         records,
+        fetch=True,
     )
+    inserted_keys = {
+        (
+            str(sym),
+            td.isoformat() if hasattr(td, "isoformat") else str(td),
+            str(sig_type),
+        )
+        for sym, td, sig_type, is_ins in (returned or [])
+        if bool(is_ins)
+    }
+    return [r for r in rows if (r.symbol, r.trade_date, r.signal_type) in inserted_keys]
 
 
 # ==============================================================================
@@ -2115,6 +2258,7 @@ def run_pipeline(
     records: list[PipelineSignalRecord] = []
     divergences_by_symbol: dict[str, list[DivergenceEvent]] = {}
     errors: list[str] = []
+    new_trade_signals: list[tuple[WatchlistSymbol, PipelineSignalRecord, EnrichedSignalLogRow]] = []
     empty_fetches = 0
     total_symbols = 0
 
@@ -2264,8 +2408,24 @@ def run_pipeline(
                         if not used_db_history:
                             upsert_pg_daily_ohlcv(cur, item.symbol, bars, max_bars=preheat_bars)
                         upsert_pg_indicator_state(cur, rec, snapshot)
-                        upsert_pg_signals_log(cur, sig_rows)
+                        inserted_rows = upsert_pg_signals_log(
+                            cur,
+                            sig_rows,
+                            return_inserted=(source == "yfinance"),
+                        )
                         conn.commit()
+
+                        if source == "yfinance" and inserted_rows:
+                            for sr in inserted_rows:
+                                if (
+                                    sr.trade_date == rec.as_of_date
+                                    and sr.is_executable
+                                    and (
+                                        sr.signal_type in _LONG_ENTRY_TYPES
+                                        or sr.signal_type == "EXIT_SIGNAL"
+                                    )
+                                ):
+                                    new_trade_signals.append((item, rec, sr))
 
                         records.append(rec)
                         divergences_by_symbol[item.symbol] = divs
@@ -2281,6 +2441,10 @@ def run_pipeline(
                         print(f"  [ERROR] {item.symbol}: {exc}", file=sys.stderr)
         finally:
             conn.close()
+
+        # ส่ง Push Alert หลังปิด DB Connection แล้ว (ยิงเฉพาะสัญญาณ BUY/SELL ใหม่เท่านั้น)
+        if source == "yfinance" and new_trade_signals:
+            _notify_new_trade_signals(new_trade_signals)
     else:
         settings = PipelineSettings()
         symbols = sort_symbols_benchmarks_first(

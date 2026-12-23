@@ -8,15 +8,27 @@ import {
   createSeriesMarkers,
   LineSeries,
   LineStyle,
+  PriceScaleMode,
+  type IChartApi,
+  type ISeriesApi,
+  type ISeriesMarkersPluginApi,
   type SeriesMarker,
   type Time,
 } from 'lightweight-charts';
+import { ElliottWaveCard } from '@/components/ElliottWaveCard';
 import { useTheme } from '@/components/ThemeProvider';
+import {
+  ELLIOTT_DEGREE_STORAGE_KEY,
+  analyzeElliottWave,
+  hasInvalidLogPrices,
+  type ElliottDegree,
+  type ElliottWavePivot,
+} from '@/lib/elliott-wave';
 import { formatNumber, formatPrice } from '@/lib/format';
 import type { DivergenceMarker, OHLCVBarPoint, WatchlistItemState } from '@/lib/types';
 import { getZoneSolidColor } from '@/lib/zones';
 
-type RangeBars = 60 | 120 | 240;
+type RangeBars = 60 | 120 | 240 | 500;
 
 const CHART_THEME = {
   light: {
@@ -37,6 +49,10 @@ const CHART_THEME = {
     bullMarker: '#0064E0',
     hiddenBullMarker: '#EAB308',
     bearMarker: '#F97316',
+    ewLine: '#475569',
+    ewLineSubtle: '#94A3B8',
+    ewImpulseMarker: '#1E3A8A',
+    ewCorrectiveMarker: '#475569',
   },
   dark: {
     background: '#111C22',
@@ -56,6 +72,10 @@ const CHART_THEME = {
     bullMarker: '#3B82F6',
     hiddenBullMarker: '#EAB308',
     bearMarker: '#F97316',
+    ewLine: '#94A3B8',
+    ewLineSubtle: '#64748B',
+    ewImpulseMarker: '#93C5FD',
+    ewCorrectiveMarker: '#CBD5E1',
   },
 } as const;
 
@@ -76,6 +96,10 @@ export function StockChart({
 }) {
   const priceContainerRef = useRef<HTMLDivElement | null>(null);
   const rsiContainerRef = useRef<HTMLDivElement | null>(null);
+  const priceChartRef = useRef<IChartApi | null>(null);
+  const ewSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const ewMarkersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const prevPriceScaleModeRef = useRef<PriceScaleMode | null>(null);
 
   const { theme, mounted } = useTheme();
   const activeTheme = mounted ? theme : 'light';
@@ -83,6 +107,30 @@ export function StockChart({
   const [rangeBars, setRangeBars] = useState<RangeBars>(120);
   const [showEma, setShowEma] = useState(true);
   const [showStop, setShowStop] = useState(true);
+  const [showEw, setShowEw] = useState(false);
+  const [ewDegree, setEwDegree] = useState<ElliottDegree>('minor');
+  const [chartInstanceTick, setChartInstanceTick] = useState(0);
+
+  // Restore saved Elliott Wave degree from localStorage (SSR-safe)
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(ELLIOTT_DEGREE_STORAGE_KEY);
+      if (saved === 'minor' || saved === 'intermediate') {
+        setEwDegree(saved);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  const handleSelectEwDegree = (nextDegree: ElliottDegree) => {
+    setEwDegree(nextDegree);
+    try {
+      window.localStorage.setItem(ELLIOTT_DEGREE_STORAGE_KEY, nextDegree);
+    } catch {
+      // Ignore storage access errors
+    }
+  };
 
   const visibleBars = useMemo(() => {
     const start = Math.max(0, bars.length - rangeBars);
@@ -90,6 +138,17 @@ export function StockChart({
   }, [bars, rangeBars]);
 
   const firstVisibleTime = visibleBars[0]?.time ?? '';
+
+  const canUseLogScale = useMemo(
+    () => visibleBars.length > 0 && !hasInvalidLogPrices(visibleBars),
+    [visibleBars],
+  );
+
+  // Compute Elliott Wave strictly in browser on FULL bars array (only when Study toggle is ON)
+  const ewResult = useMemo(
+    () => (showEw ? analyzeElliottWave(bars, ewDegree) : null),
+    [showEw, bars, ewDegree],
+  );
 
   useEffect(() => {
     const priceEl = priceContainerRef.current;
@@ -395,6 +454,11 @@ export function StockChart({
     priceChart.timeScale().fitContent();
     rsiChart.timeScale().fitContent();
 
+    priceChartRef.current = priceChart;
+    ewSeriesRef.current = null;
+    ewMarkersRef.current = null;
+    setChartInstanceTick((t) => t + 1);
+
     const ro = new ResizeObserver(() => {
       if (priceEl) priceChart.applyOptions({ width: priceEl.clientWidth });
       if (rsiEl) rsiChart.applyOptions({ width: rsiEl.clientWidth });
@@ -403,6 +467,9 @@ export function StockChart({
 
     return () => {
       ro.disconnect();
+      ewMarkersRef.current = null;
+      ewSeriesRef.current = null;
+      priceChartRef.current = null;
       priceChart.remove();
       rsiChart.remove();
     };
@@ -414,6 +481,153 @@ export function StockChart({
     showStop,
     stopLossPrice,
     activeTheme,
+  ]);
+
+  // Dedicated Elliott Wave Study overlay + Automatic Logarithmic Price Scale management
+  useEffect(() => {
+    const priceChart = priceChartRef.current;
+    if (!priceChart) return;
+
+    // Clean up any previous EW LineSeries & markers before re-applying
+    if (ewMarkersRef.current) {
+      try {
+        ewMarkersRef.current.detach();
+      } catch {
+        // Ignore if chart was already torn down
+      }
+      ewMarkersRef.current = null;
+    }
+    if (ewSeriesRef.current) {
+      try {
+        priceChart.removeSeries(ewSeriesRef.current);
+      } catch {
+        // Ignore if series was already removed
+      }
+      ewSeriesRef.current = null;
+    }
+
+    const rightScale = priceChart.priceScale('right');
+
+    if (!showEw) {
+      // Restore original price scale mode saved before EW was enabled and clear ref
+      if (prevPriceScaleModeRef.current !== null) {
+        rightScale.applyOptions({ mode: prevPriceScaleModeRef.current });
+        prevPriceScaleModeRef.current = null;
+      }
+      return;
+    }
+
+    // Switch to Logarithmic only if visible bars exist and all prices are strictly > 0
+    if (canUseLogScale) {
+      if (prevPriceScaleModeRef.current === null) {
+        prevPriceScaleModeRef.current = rightScale.options().mode;
+      }
+      rightScale.applyOptions({ mode: PriceScaleMode.Logarithmic });
+    }
+
+    if (!ewResult || visibleBars.length === 0) return;
+
+    const palette = CHART_THEME[activeTheme];
+    const hasLabeledWaves =
+      ewResult.status === 'OK' && ewResult.labeledWaves.length >= 2;
+    const sourcePivots: ReadonlyArray<ElliottWavePivot> = hasLabeledWaves
+      ? ewResult.labeledWaves
+      : ewResult.status === 'NO_CLEAR_PATTERN' && ewResult.pivots.length >= 2
+        ? ewResult.pivots
+        : [];
+
+    if (sourcePivots.length < 2) return;
+
+    // Build ZigZag points clipped strictly inside visibleBars so timeScale stays aligned with RSI
+    const firstVisBarIdx = Math.max(0, bars.length - visibleBars.length);
+    const linePoints: Array<{ time: Time; value: number }> = [];
+
+    let lastBeforeVisible: ElliottWavePivot | null = null;
+    const inRangePivots: ElliottWavePivot[] = [];
+    for (const p of sourcePivots) {
+      if (p.time < firstVisibleTime) {
+        lastBeforeVisible = p;
+      } else {
+        inRangePivots.push(p);
+      }
+    }
+
+    if (inRangePivots.length === 0) return;
+
+    // If a leg enters from before `firstVisibleTime`, interpolate the boundary point in log space
+    if (
+      lastBeforeVisible &&
+      inRangePivots[0].time > firstVisibleTime &&
+      inRangePivots[0].barIndex > lastBeforeVisible.barIndex
+    ) {
+      const span = inRangePivots[0].barIndex - lastBeforeVisible.barIndex;
+      const frac = Math.max(
+        0,
+        Math.min(1, (firstVisBarIdx - lastBeforeVisible.barIndex) / span),
+      );
+      const interpLog =
+        lastBeforeVisible.logPrice +
+        frac * (inRangePivots[0].logPrice - lastBeforeVisible.logPrice);
+      const interpPrice = Math.exp(interpLog);
+      if (Number.isFinite(interpPrice) && interpPrice > 0) {
+        linePoints.push({
+          time: firstVisibleTime as Time,
+          value: interpPrice,
+        });
+      }
+    }
+
+    for (const p of inRangePivots) {
+      if (
+        linePoints.length === 0 ||
+        String(linePoints[linePoints.length - 1].time) < p.time
+      ) {
+        linePoints.push({
+          time: p.time as Time,
+          value: p.price,
+        });
+      }
+    }
+
+    if (linePoints.length < 2) return;
+
+    const ewSeries = priceChart.addSeries(LineSeries, {
+      color: hasLabeledWaves ? palette.ewLine : palette.ewLineSubtle,
+      lineWidth: hasLabeledWaves ? 2 : 1,
+      lineStyle: hasLabeledWaves ? LineStyle.Solid : LineStyle.Dotted,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+    ewSeries.setData(linePoints);
+    ewSeriesRef.current = ewSeries;
+
+    if (hasLabeledWaves) {
+      const ewMarkers: SeriesMarker<Time>[] = [];
+      for (const w of ewResult.labeledWaves) {
+        if (w.time < firstVisibleTime) continue;
+        const isCorrective = w.label === 'A' || w.label === 'B' || w.label === 'C';
+        ewMarkers.push({
+          time: w.time as Time,
+          position: w.type === 'H' ? 'aboveBar' : 'belowBar',
+          color: isCorrective ? palette.ewCorrectiveMarker : palette.ewImpulseMarker,
+          shape: 'square',
+          size: 0.7,
+          text: w.isDeveloping ? `(${w.label})` : w.label,
+        });
+      }
+      ewMarkers.sort((a, b) => String(a.time).localeCompare(String(b.time)));
+      ewMarkersRef.current = createSeriesMarkers(ewSeries, ewMarkers);
+    }
+  }, [
+    showEw,
+    ewResult,
+    bars.length,
+    visibleBars,
+    firstVisibleTime,
+    activeTheme,
+    canUseLogScale,
+    chartInstanceTick,
   ]);
 
   return (
@@ -460,8 +674,44 @@ export function StockChart({
           >
             ATR Stop
           </button>
+          <button
+            type="button"
+            onClick={() => setShowEw((v) => !v)}
+            aria-pressed={showEw}
+            className={`rounded-full border px-3 py-1 type-label-md cursor-pointer ui-transition ${
+              showEw
+                ? 'border-[var(--color-primary)] bg-[var(--color-primary-tint)] text-[var(--color-on-primary-tint)]'
+                : 'border-[var(--color-outline)] bg-[var(--color-surface-subtle)] text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+            }`}
+          >
+            EW (Study)
+          </button>
+          {showEw && (
+            <div className="inline-flex items-center gap-1.5">
+              <div className="inline-flex rounded-full border border-[var(--color-outline)] bg-[var(--color-surface-subtle)] p-0.5">
+                {(['minor', 'intermediate'] as const).map((deg) => (
+                  <button
+                    key={deg}
+                    type="button"
+                    onClick={() => handleSelectEwDegree(deg)}
+                    aria-pressed={ewDegree === deg}
+                    className={`rounded-full px-2.5 py-0.5 type-label-md cursor-pointer ui-transition ${
+                      ewDegree === deg
+                        ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                        : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+                    }`}
+                  >
+                    {deg === 'minor' ? 'Minor' : 'Intermediate'}
+                  </button>
+                ))}
+              </div>
+              <span className="inline-flex items-center rounded-full border border-[var(--color-outline)] bg-[var(--color-surface)] px-2.5 py-0.5 type-mono-sm text-[var(--color-ink)]">
+                {canUseLogScale ? 'Log Scale' : 'Linear'}
+              </span>
+            </div>
+          )}
           <div className="inline-flex rounded-full bg-[var(--color-surface-subtle)] p-0.5">
-            {([60, 120, 240] as const).map((r) => (
+            {([60, 120, 240, 500] as const).map((r) => (
               <button
                 key={r}
                 type="button"
@@ -479,7 +729,11 @@ export function StockChart({
         </div>
       </div>
 
-      <div className="rounded-[20px] border border-[var(--color-hairline)] overflow-hidden bg-[var(--color-surface)]">
+      <div
+        data-ew-active={showEw ? 'true' : 'false'}
+        data-price-scale-mode={showEw && canUseLogScale ? 'logarithmic' : 'normal'}
+        className="rounded-[20px] border border-[var(--color-hairline)] overflow-hidden bg-[var(--color-surface)]"
+      >
         <div ref={priceContainerRef} className="w-full" />
       </div>
 
@@ -501,6 +755,15 @@ export function StockChart({
           <div ref={rsiContainerRef} className="w-full" />
         </div>
       </div>
+
+      {showEw && ewResult && (
+        <ElliottWaveCard
+          result={ewResult}
+          currency={stock.currency}
+          isCrypto={stock.market === 'CRYPTO'}
+          logScaleApplied={canUseLogScale}
+        />
+      )}
     </div>
   );
 }

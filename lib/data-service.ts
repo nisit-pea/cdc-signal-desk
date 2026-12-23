@@ -809,7 +809,7 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
     if (!meta) return null;
     const dbSymbol = meta.symbol;
 
-    // Fetch the LATEST 400 bars from 5-year history, then re-sort ascending for charting
+    // Fetch the LATEST 1,000 bars (~4Y) from 5-year history, then re-sort ascending for charting & Elliott Wave Intermediate
     const ohlcvRes = await dbQueryStrict<{
       trade_date: Date | string;
       raw_open: string;
@@ -826,7 +826,7 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
         FROM daily_ohlcv
         WHERE symbol = $1
         ORDER BY trade_date DESC
-        LIMIT 400
+        LIMIT 1000
       ) sub
       ORDER BY trade_date ASC
       `,

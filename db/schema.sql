@@ -377,3 +377,48 @@ INSERT INTO watchlist_symbols (
     'Gold & Commodities', 'USD', TRUE, TRUE, 0.01
 )
 ON CONFLICT (symbol) DO NOTHING;
+
+-- ============================================================================
+-- Read-Only / Info-Only Equity Fundamentals Cache (SET & US only)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS symbol_fundamentals (
+    symbol                  TEXT PRIMARY KEY REFERENCES watchlist_symbols (symbol) ON DELETE CASCADE,
+    market                  TEXT NOT NULL CHECK (market IN ('SET', 'US')),
+    price_currency          TEXT,
+    financial_currency      TEXT,
+    most_recent_quarter     DATE,
+    fiscal_year_end         DATE,
+    -- Valuation
+    market_cap              NUMERIC(24, 2),
+    trailing_pe             NUMERIC(14, 4),
+    forward_pe              NUMERIC(14, 4),
+    price_to_book           NUMERIC(14, 4),
+    ev_to_ebitda            NUMERIC(14, 4),
+    ev_to_revenue           NUMERIC(14, 4),
+    -- Profitability (decimal fraction)
+    operating_margin        NUMERIC(12, 6),
+    profit_margin           NUMERIC(12, 6),
+    roe                     NUMERIC(12, 6),
+    roa                     NUMERIC(12, 6),
+    -- Growth (decimal fraction)
+    revenue_growth_yoy      NUMERIC(12, 6),
+    earnings_growth_yoy     NUMERIC(12, 6),
+    -- Financial Health & Cash Flow
+    total_cash              NUMERIC(24, 2),
+    total_debt              NUMERIC(24, 2),
+    debt_to_equity          NUMERIC(14, 4),
+    current_ratio           NUMERIC(14, 4),
+    operating_cash_flow     NUMERIC(24, 2),
+    free_cash_flow          NUMERIC(24, 2),
+    dividend_yield          NUMERIC(12, 6),
+    -- Metadata
+    first_synced_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    fetch_status            TEXT NOT NULL DEFAULT 'OK'
+                                CHECK (fetch_status IN ('OK', 'EMPTY', 'ERROR')),
+    error_message           TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_symbol_fundamentals_market_updated
+    ON symbol_fundamentals (market, updated_at);

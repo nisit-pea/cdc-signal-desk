@@ -9,6 +9,7 @@ import {
   StateSignalPill,
   ZoneBadge,
 } from '@/components/Badges';
+import { FundamentalsCard } from '@/components/FundamentalsCard';
 import { StockChart } from '@/components/StockChart';
 import {
   formatCurrencyAmount,
@@ -491,6 +492,12 @@ export function StockDeepDiveClient({ data }: { data: StockDeepDivePayload }) {
               </div>
             )}
           </div>
+
+          {/* Read-Only Fundamental Highlights (SET & US only, collapsed by default) */}
+          <FundamentalsCard
+            market={stock.market}
+            fundamentals={data.fundamentals ?? null}
+          />
         </div>
 
         {/* Right 4 cols: ATR Position Sizing Calculator */}

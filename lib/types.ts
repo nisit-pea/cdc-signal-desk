@@ -254,6 +254,42 @@ export interface DashboardPayload {
   totalSymbols: number;
 }
 
+export interface SymbolFundamentals {
+  symbol: string;
+  market: 'SET' | 'US';
+  priceCurrency: string;
+  financialCurrency: string;
+  mostRecentQuarter: string | null;
+  fiscalYearEnd: string | null;
+  // Valuation (6)
+  marketCap: number | null;
+  trailingPe: number | null;
+  forwardPe: number | null;
+  priceToBook: number | null;
+  evToEbitda: number | null;
+  evToRevenue: number | null;
+  // Profitability (4, decimal fraction)
+  operatingMargin: number | null;
+  profitMargin: number | null;
+  roe: number | null;
+  roa: number | null;
+  // Growth (2, decimal fraction)
+  revenueGrowthYoy: number | null;
+  earningsGrowthYoy: number | null;
+  // Financial Health & Cash Flow (7)
+  totalCash: number | null;
+  totalDebt: number | null;
+  debtToEquity: number | null;
+  currentRatio: number | null;
+  operatingCashFlow: number | null;
+  freeCashFlow: number | null;
+  dividendYield: number | null;
+  // Metadata
+  firstSyncedAt: string | null;
+  updatedAt: string | null;
+  fetchStatus: 'OK' | 'EMPTY' | 'ERROR';
+}
+
 export interface StockDeepDivePayload {
   source: 'postgres' | 'fallback';
   stock: WatchlistItemState;
@@ -266,4 +302,5 @@ export interface StockDeepDivePayload {
     market: WatchlistMarket;
     cdcZone: CDCZone;
   }>;
+  fundamentals?: SymbolFundamentals | null;
 }

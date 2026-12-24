@@ -2442,6 +2442,15 @@ def run_pipeline(
         finally:
             conn.close()
 
+        # Fail-soft Fundamentals Smart TTL Refresh (SET & US only — never fails main pipeline)
+        if source == "yfinance" and market in ("ALL", "SET", "US"):
+            try:
+                from .fundamentals import sync_fundamentals_postgres
+
+                sync_fundamentals_postgres(market=market)
+            except Exception as exc:
+                print(f"  [WARN][Fundamentals] Skipped due to error: {exc}", file=sys.stderr)
+
         # ส่ง Push Alert หลังปิด DB Connection แล้ว (ยิงเฉพาะสัญญาณ BUY/SELL ใหม่เท่านั้น)
         if source == "yfinance" and new_trade_signals:
             _notify_new_trade_signals(new_trade_signals)

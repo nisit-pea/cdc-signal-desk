@@ -33,6 +33,7 @@ import type {
   SignalDirection,
   SignalLogRow,
   StockDeepDivePayload,
+  SymbolFundamentals,
   UserSettings,
   WatchlistItemState,
   WatchlistMarket,
@@ -791,6 +792,106 @@ export async function getDashboardData(): Promise<DashboardPayload> {
   };
 }
 
+async function loadSymbolFundamentals(
+  dbSymbol: string,
+  market: WatchlistMarket,
+  fallbackCurrency: 'THB' | 'USD',
+): Promise<SymbolFundamentals | null> {
+  if (market !== 'SET' && market !== 'US') return null;
+
+  try {
+    const res = await dbQueryStrict<{
+      symbol: string;
+      market: 'SET' | 'US';
+      price_currency: string | null;
+      financial_currency: string | null;
+      most_recent_quarter: Date | string | null;
+      fiscal_year_end: Date | string | null;
+      market_cap: string | null;
+      trailing_pe: string | null;
+      forward_pe: string | null;
+      price_to_book: string | null;
+      ev_to_ebitda: string | null;
+      ev_to_revenue: string | null;
+      operating_margin: string | null;
+      profit_margin: string | null;
+      roe: string | null;
+      roa: string | null;
+      revenue_growth_yoy: string | null;
+      earnings_growth_yoy: string | null;
+      total_cash: string | null;
+      total_debt: string | null;
+      debt_to_equity: string | null;
+      current_ratio: string | null;
+      operating_cash_flow: string | null;
+      free_cash_flow: string | null;
+      dividend_yield: string | null;
+      first_synced_at: Date | string | null;
+      updated_at: Date | string | null;
+      fetch_status: 'OK' | 'EMPTY' | 'ERROR';
+    }>(
+      `
+      SELECT symbol, market, price_currency, financial_currency,
+             TO_CHAR(most_recent_quarter, 'YYYY-MM-DD') AS most_recent_quarter,
+             TO_CHAR(fiscal_year_end, 'YYYY-MM-DD') AS fiscal_year_end,
+             market_cap, trailing_pe, forward_pe, price_to_book,
+             ev_to_ebitda, ev_to_revenue,
+             operating_margin, profit_margin, roe, roa,
+             revenue_growth_yoy, earnings_growth_yoy,
+             total_cash, total_debt, debt_to_equity, current_ratio,
+             operating_cash_flow, free_cash_flow, dividend_yield,
+             first_synced_at, updated_at, fetch_status
+      FROM symbol_fundamentals
+      WHERE symbol = $1
+      LIMIT 1
+      `,
+      [dbSymbol],
+    );
+
+    if (res.rows.length === 0) return null;
+    const r = res.rows[0];
+    const priceCurrency = (r.price_currency || fallbackCurrency).toUpperCase();
+    const financialCurrency = (r.financial_currency || priceCurrency).toUpperCase();
+
+    return {
+      symbol: r.symbol,
+      market: r.market,
+      priceCurrency,
+      financialCurrency,
+      mostRecentQuarter: r.most_recent_quarter ? toIsoDate(r.most_recent_quarter) : null,
+      fiscalYearEnd: r.fiscal_year_end ? toIsoDate(r.fiscal_year_end) : null,
+      marketCap: toNullableNumber(r.market_cap),
+      trailingPe: toNullableNumber(r.trailing_pe),
+      forwardPe: toNullableNumber(r.forward_pe),
+      priceToBook: toNullableNumber(r.price_to_book),
+      evToEbitda: toNullableNumber(r.ev_to_ebitda),
+      evToRevenue: toNullableNumber(r.ev_to_revenue),
+      operatingMargin: toNullableNumber(r.operating_margin),
+      profitMargin: toNullableNumber(r.profit_margin),
+      roe: toNullableNumber(r.roe),
+      roa: toNullableNumber(r.roa),
+      revenueGrowthYoy: toNullableNumber(r.revenue_growth_yoy),
+      earningsGrowthYoy: toNullableNumber(r.earnings_growth_yoy),
+      totalCash: toNullableNumber(r.total_cash),
+      totalDebt: toNullableNumber(r.total_debt),
+      debtToEquity: toNullableNumber(r.debt_to_equity),
+      currentRatio: toNullableNumber(r.current_ratio),
+      operatingCashFlow: toNullableNumber(r.operating_cash_flow),
+      freeCashFlow: toNullableNumber(r.free_cash_flow),
+      dividendYield: toNullableNumber(r.dividend_yield),
+      firstSyncedAt: r.first_synced_at ? toIsoDate(r.first_synced_at) : null,
+      updatedAt: r.updated_at ? toIsoDate(r.updated_at) : null,
+      fetchStatus: r.fetch_status ?? 'OK',
+    };
+  } catch (err) {
+    console.warn(
+      '[CDC Signal Desk Fundamentals Read Fallback]',
+      err instanceof Error ? err.message : err,
+    );
+    return null;
+  }
+}
+
 export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDivePayload | null> {
   const symbol = decodeURIComponent(rawSymbol).trim().toUpperCase();
   const { settings } = await getSettings();
@@ -833,6 +934,12 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
       [dbSymbol],
     );
 
+    const fundamentalsPromise = loadSymbolFundamentals(
+      dbSymbol,
+      meta.market,
+      meta.currency,
+    );
+
     if (ohlcvRes.rows.length === 0) {
       return {
         source: 'postgres',
@@ -842,6 +949,7 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
         recentSignals: [],
         settings,
         allSymbols,
+        fundamentals: await fundamentalsPromise,
       };
     }
 
@@ -965,6 +1073,8 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
           gateStatus: meta.gateStatus ?? 'INSUFFICIENT_HISTORY',
         };
 
+    const fundamentals = await fundamentalsPromise;
+
     return {
       source: 'postgres',
       stock: resolvedStock,
@@ -973,6 +1083,7 @@ export async function getStockDeepDive(rawSymbol: string): Promise<StockDeepDive
       recentSignals,
       settings: effectiveSettings,
       allSymbols,
+      fundamentals,
     };
   }
 

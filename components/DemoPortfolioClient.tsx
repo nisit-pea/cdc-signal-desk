@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Download, FileSpreadsheet, RefreshCw, RotateCcw, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
+import { buildCombinedEquityCurveThb } from '@/lib/demo-equity';
 import { downloadCsv, downloadXlsx, todayStamp, type ExportSheet } from '@/lib/export-utils';
 
 type AccountId = 'SET' | 'US' | 'CRYPTO' | 'GOLD';
@@ -487,26 +488,13 @@ export function DemoPortfolioClient() {
                 ? allClosed.reduce((s, t) => s + t.rMultiple, 0) / allClosed.length
                 : 0;
 
-        // Aggregate equity snapshots by date in THB
-        const byDate = new Map<string, number>();
-        const currMap = new Map<AccountId, 'THB' | 'USD'>(data.accounts.map((a) => [a.accountId, a.currency]));
-        for (const s of data.snapshots) {
-            const c = currMap.get(s.accountId) ?? 'USD';
-            byDate.set(s.snapshotDate, (byDate.get(s.snapshotDate) ?? 0) + toThb(s.totalEquity, c));
-        }
-        const points = Array.from(byDate.entries())
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([date, equity]) => ({ date, equity }));
-
-        let peak = initialCapital;
-        let maxDrawdownPct = 0;
-        for (const p of points) {
-            if (p.equity > peak) peak = p.equity;
-            if (peak > 0) {
-                const dd = ((peak - p.equity) / peak) * 100;
-                if (dd > maxDrawdownPct) maxDrawdownPct = dd;
-            }
-        }
+        // Aggregate equity snapshots by date in THB using Forward-Fill (Carry-Forward)
+        // per wallet so weekends/holidays or markets not yet synced never cause artificial drops.
+        const { points, maxDrawdownPct } = buildCombinedEquityCurveThb({
+            accounts: data.accounts,
+            snapshots: data.snapshots,
+            usdThbRate: fx,
+        });
 
         return {
             currency: 'THB' as const,
